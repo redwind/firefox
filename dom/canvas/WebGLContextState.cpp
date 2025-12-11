@@ -20,6 +20,8 @@
 #include "WebGLShader.h"
 #include "WebGLTexture.h"
 #include "WebGLVertexArray.h"
+#include "nsError.h"
+#include "mozilla/StaticPrefs_privacy.h"
 
 namespace mozilla {
 
@@ -107,9 +109,23 @@ Maybe<double> WebGLContext::GetParameter(const GLenum pname) {
 
   if (IsWebGL2() || IsExtensionEnabled(WebGLExtensionID::WEBGL_draw_buffers)) {
     if (pname == LOCAL_GL_MAX_COLOR_ATTACHMENTS) {
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_COLOR_ATTACHMENTS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
       return Some(MaxValidDrawBuffers());
 
     } else if (pname == LOCAL_GL_MAX_DRAW_BUFFERS) {
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_DRAW_BUFFERS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
       return Some(MaxValidDrawBuffers());
 
     } else if (pname >= LOCAL_GL_DRAW_BUFFER0 &&
@@ -356,21 +372,63 @@ Maybe<double> WebGLContext::GetParameter(const GLenum pname) {
     }
 
     case LOCAL_GL_MAX_RENDERBUFFER_SIZE:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_RENDERBUFFER_SIZE", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
       return Some(mGLMaxRenderbufferSize);
 
     case LOCAL_GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_VERTEX_TEXTURE_IMAGE_UNITS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
       return Some(mGLMaxVertexTextureImageUnits);
 
     case LOCAL_GL_MAX_TEXTURE_IMAGE_UNITS:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_TEXTURE_IMAGE_UNITS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
       return Some(mGLMaxFragmentTextureImageUnits);
 
     case LOCAL_GL_MAX_VERTEX_UNIFORM_VECTORS:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_VERTEX_UNIFORM_VECTORS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
       return Some(mGLMaxVertexUniformVectors);
 
     case LOCAL_GL_MAX_FRAGMENT_UNIFORM_VECTORS:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_FRAGMENT_UNIFORM_VECTORS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
       return Some(mGLMaxFragmentUniformVectors);
 
     case LOCAL_GL_MAX_VARYING_VECTORS:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_VARYING_VECTORS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
       return Some(mGLMaxFragmentInputVectors);
 
     // unsigned int. here we may have to return very large values like 2^32-1

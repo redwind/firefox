@@ -1689,6 +1689,55 @@ bool CanvasRenderingContext2D::BorrowTarget(const IntRect& aPersistedRect,
   return true;
 }
 
+void CanvasRenderingContext2D::SetNoise(){
+  ContextState* state = &CurrentState();
+  float noiseGlobalAlpha;
+  nsCString noiseGlobalAlphaStr;
+  if (NS_SUCCEEDED(Preferences::GetCString("cmc.canvas.noiseGlobalAlpha", noiseGlobalAlphaStr))) {
+    nsresult errorCode;
+    noiseGlobalAlpha = noiseGlobalAlphaStr.ToFloat(&errorCode);
+    if (NS_FAILED(errorCode)) {
+      noiseGlobalAlpha = 1.0f; // Default value
+    }
+    state->globalAlpha = noiseGlobalAlpha;
+  }
+
+  float noiseShadowBlur;
+  nsCString noiseShadowBlurStr;
+  if (NS_SUCCEEDED(Preferences::GetCString("cmc.canvas.noiseShadowBlur", noiseShadowBlurStr))) {
+    nsresult errorCode;
+    noiseShadowBlur = noiseShadowBlurStr.ToFloat(&errorCode);
+    if (NS_FAILED(errorCode)) {
+      noiseShadowBlur = 0.0f; // Default value
+    }
+    state->shadowBlur = noiseShadowBlur;
+  }
+
+  float noiseShadowOffsetX;
+  nsCString noiseShadowOffsetXStr;
+  if (NS_SUCCEEDED(Preferences::GetCString("cmc.canvas.noiseShadowOffsetX", noiseShadowOffsetXStr))) {
+    nsresult errorCode;
+    noiseShadowOffsetX = noiseShadowOffsetXStr.ToFloat(&errorCode);
+    if (NS_FAILED(errorCode)) {
+      noiseShadowOffsetX = 0.0f; // Default value
+    }
+    state->shadowOffset.x = noiseShadowOffsetX;
+  }
+
+  float noiseShadowOffsetY;
+  nsCString noiseShadowOffsetYStr;
+  if (NS_SUCCEEDED(Preferences::GetCString("cmc.canvas.noiseShadowOffsetY", noiseShadowOffsetYStr))) {
+    nsresult errorCode;
+    noiseShadowOffsetY = noiseShadowOffsetYStr.ToFloat(&errorCode);
+    if (NS_FAILED(errorCode)) {
+      noiseShadowOffsetY = 0.0f; // Default value
+    }
+    state->shadowOffset.y = noiseShadowOffsetY;
+  }
+
+
+}
+
 bool CanvasRenderingContext2D::HasAnyClips() const {
   for (const auto& style : mStyleStack) {
     for (const auto& clipOrTransform : style.clipsAndTransforms) {
@@ -1894,6 +1943,8 @@ void CanvasRenderingContext2D::SetInitialState() {
   state->colorStyles[Style::FILL] = NS_RGB(0, 0, 0);
   state->colorStyles[Style::STROKE] = NS_RGB(0, 0, 0);
   state->shadowColor = NS_RGBA(0, 0, 0, 0);
+
+  SetNoise();
 }
 
 void CanvasRenderingContext2D::SetErrorState() {
@@ -3654,6 +3705,7 @@ void CanvasRenderingContext2D::DrawFocusIfNeeded(
     state->shadowBlur = 0;
     state->shadowOffset.x = 0;
     state->shadowOffset.y = 0;
+    SetNoise();
     state->op = mozilla::gfx::CompositionOp::OP_OVER;
 
     state->lineCap = CanvasLineCap::Butt;

@@ -10,6 +10,7 @@
 #include "js/ArrayBuffer.h"             // JS::StealArrayBufferContents
 #include "js/experimental/TypedData.h"  // JS_NewFloat32Array, JS_GetFloat32ArrayData, JS_GetTypedArrayLength, JS_GetArrayBufferViewBuffer
 #include "mozilla/ErrorResult.h"
+#include "mozilla/Preferences.h"
 #include "AudioSegment.h"
 #include "AudioChannelFormat.h"
 #include "mozilla/PodOperations.h"
@@ -417,6 +418,22 @@ void AudioBuffer::GetChannelData(JSContext* aJSContext, uint32_t aChannel,
   }
 
   aRetval.set(mJSChannels[aChannel]);
+
+  // Apply noise to the audio data
+  bool isShared;
+  JS::AutoCheckCannotGC nogc;
+  float* channelData = static_cast<float*>(JS_GetArrayBufferViewData(mJSChannels[aChannel], &isShared, nogc));
+  if (!channelData) {
+    aRv.Throw(NS_ERROR_FAILURE);
+    return;
+  }
+
+  uint32_t length = JS_GetTypedArrayLength(mJSChannels[aChannel]);
+  float noise = Preferences::GetFloat("cmc.hardware.audioNoise", 0.0);
+
+  for (uint32_t i = 0; i < length; ++i) {
+    channelData[i] += noise;
+  }
 }
 
 already_AddRefed<ThreadSharedFloatArrayBufferList>

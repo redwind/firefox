@@ -884,6 +884,16 @@ uint8_t nsHttpHandler::UrgencyFromCoSFlags(uint32_t cos,
 //-----------------------------------------------------------------------------
 
 const nsCString& nsHttpHandler::UserAgent(bool aShouldResistFingerprinting) {
+
+
+  if(StaticPrefs::privacy_randomizeFingerprinting()){
+    nsresult rv = mozilla::Preferences::GetCString("cmc.userAgent", mUserAgentOverride);
+    if (NS_SUCCEEDED(rv)) {
+      //convert nsAutoString to nsCString
+      return mUserAgentOverride;
+    }
+  }
+
   if (aShouldResistFingerprinting && !mSpoofedUserAgent.IsEmpty()) {
     LOG(("using spoofed userAgent : %s\n", mSpoofedUserAgent.get()));
     return mSpoofedUserAgent;

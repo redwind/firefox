@@ -3926,6 +3926,9 @@ void Preferences::InitializeUserPrefs() {
   sPreferences->ResetUserPrefs();
 
   nsCOMPtr<nsIFile> prefsFile = sPreferences->ReadSavedPrefs();
+
+  sPreferences->ClearCmcPrefs();
+
   sPreferences->ReadUserOverridePrefs();
 
   sPreferences->mDirty = false;
@@ -4413,6 +4416,16 @@ void Preferences::ReadUserOverridePrefs() {
 
   aFile->AppendNative("user.js"_ns);
   rv = openPrefFile(aFile, PrefValueKind::User);
+
+  // Read finger.js file
+  nsCOMPtr<nsIFile> fingerFile;
+  rv = NS_GetSpecialDirectory(NS_APP_PREFS_50_DIR, getter_AddRefs(fingerFile));
+  if (NS_WARN_IF(NS_FAILED(rv))) {
+    return;
+  }
+
+  fingerFile->AppendNative("finger.js"_ns);
+  rv = openPrefFile(fingerFile, PrefValueKind::User);
 }
 
 nsresult Preferences::MakeBackupPrefFile(nsIFile* aFile) {
@@ -6249,6 +6262,10 @@ static bool ShouldSanitizePreference(const Pref* const aPref) {
     return false;
   }
 
+  if (strncmp(prefName, "cmc.", 4) == 0) {
+    return false;
+  }
+
   // First check against the denylist.
   // The services pref is an annoying one - it's much easier to blocklist
   // the whole branch and then add this one check to let this one annoying
@@ -6340,6 +6357,32 @@ void OnFissionBlocklistPrefChange(const char* aPref, void* aData) {
   } else {
     MOZ_CRASH("Unknown pref passed to callback");
   }
+}
+
+// Define a log module
+static mozilla::LazyLogModule gPrefsReadLog("PrefsReadLog");
+
+void Preferences::ClearCmcPrefs() {
+  MOZ_ASSERT(NS_IsMainThread());
+
+  Vector<const char*> prefNames;
+  for (auto iter = HashTable()->modIter(); !iter.done(); iter.next()) {
+    Pref* pref = iter.get().get();
+    nsAutoCString prefNameStr;
+    StrEscape(pref->Name(), prefNameStr);
+
+    // Get the raw name without quotes for comparison
+    nsAutoCString rawName(pref->Name());
+
+    if (StringBeginsWith(rawName, "cmc."_ns)) {
+      MOZ_LOG(gPrefsReadLog, LogLevel::Debug, ("Found cmc. preference, clearing: %s", prefNameStr.get()));
+      pref->ClearUserValue();
+      if (!pref->HasDefaultValue()) {
+        iter.remove();
+      }
+    }
+  }
+  Preferences::HandleDirty();
 }
 
 }  // namespace mozilla

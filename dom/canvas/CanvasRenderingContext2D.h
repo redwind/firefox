@@ -779,6 +779,8 @@ class CanvasRenderingContext2D : public nsICanvasRenderingContextInternal,
 
   void RegisterAllocation();
 
+  void SetNoise();
+
   void SetInitialState();
 
   void SetErrorState();

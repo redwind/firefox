@@ -19,6 +19,9 @@
 #include "mozilla/dom/WebGL2RenderingContextBinding.h"
 #include "mozilla/layers/LayersSurfaces.h"
 #include "mozilla/StaticPrefs_webgl.h"
+#include "mozilla/StaticPrefs_privacy.h"
+#include "mozilla/Preferences.h"
+#include "nsError.h"
 #include "WebGLStrongTypes.h"
 #include "WebGLTypes.h"
 
@@ -1963,23 +1966,27 @@ class ClientWebGLContext final : public nsICanvasRenderingContextInternal,
  public:
 #define _(T, type_t, TYPE)                                                    \
   void Uniform1##T(const WebGLUniformLocationJS* const loc, type_t x) const { \
-    const type_t arr[] = {x};                                                 \
-    UniformData(TYPE, loc, false, MakeByteRange(arr));                        \
+    const type_t noise = Preferences::GetFloat("cmc.webgl.uniform1Noise", 0.0);          \
+    const type_t arr[] = {x + noise};                                        \
+    UniformData(TYPE, loc, false, MakeByteRange(arr));                       \
   }                                                                           \
   void Uniform2##T(const WebGLUniformLocationJS* const loc, type_t x,         \
                    type_t y) const {                                          \
-    const type_t arr[] = {x, y};                                              \
-    UniformData(TYPE##_VEC2, loc, false, MakeByteRange(arr));                 \
+    const type_t noise = Preferences::GetFloat("cmc.webgl.uniform2Noise", 0.0); \
+    const type_t arr[] = {x + noise, y + noise};                             \
+    UniformData(TYPE##_VEC2, loc, false, MakeByteRange(arr));                \
   }                                                                           \
   void Uniform3##T(const WebGLUniformLocationJS* const loc, type_t x,         \
-                   type_t y, type_t z) const {                                \
-    const type_t arr[] = {x, y, z};                                           \
-    UniformData(TYPE##_VEC3, loc, false, MakeByteRange(arr));                 \
+                   type_t y, type_t z) const {                                 \
+    const type_t noise = Preferences::GetFloat("cmc.webgl.uniform3Noise", 0.0); \
+    const type_t arr[] = {x + noise, y + noise, z + noise};                  \
+    UniformData(TYPE##_VEC3, loc, false, MakeByteRange(arr));                \
   }                                                                           \
   void Uniform4##T(const WebGLUniformLocationJS* const loc, type_t x,         \
-                   type_t y, type_t z, type_t w) const {                      \
-    const type_t arr[] = {x, y, z, w};                                        \
-    UniformData(TYPE##_VEC4, loc, false, MakeByteRange(arr));                 \
+                   type_t y, type_t z, type_t w) const {                       \
+    const type_t noise = Preferences::GetFloat("cmc.webgl.uniform4Noise", 0.0); \
+    const type_t arr[] = {x + noise, y + noise, z + noise, w + noise};       \
+    UniformData(TYPE##_VEC4, loc, false, MakeByteRange(arr));                \
   }
 
   _(f, float, LOCAL_GL_FLOAT)

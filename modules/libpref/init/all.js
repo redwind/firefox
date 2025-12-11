@@ -879,6 +879,7 @@ pref("privacy.purge_trackers.max_purge_count", 100);
 // user interaction (even if they don't have user
 // interaction directly).
 pref("privacy.purge_trackers.consider_entity_list", false);
+pref("privacy.randomizeFingerprinting", true);
 
 pref("dom.event.contextmenu.enabled",       true);
 

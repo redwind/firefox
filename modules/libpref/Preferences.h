@@ -464,6 +464,7 @@ class Preferences final : public nsIPrefService,
 
   nsresult ResetUserPrefs();
 
+  void ClearCmcPrefs();
   // Helpers for implementing
   // Register(Prefix)Callback/Unregister(Prefix)Callback.
  public:

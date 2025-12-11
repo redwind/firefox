@@ -34,7 +34,12 @@
 #include "mozilla/ResultVariant.h"
 #include "mozilla/ScopeExit.h"
 #include "mozilla/StaticPrefs_webgl.h"
+#include "mozilla/StaticPrefs_privacy.h"
+#include "mozilla/Preferences.h"
 #include "nsContentUtils.h"
+#include "nsUnicharUtils.h"
+#include "nsReadableUtils.h"
+#include "nsError.h"
 #include "nsDisplayList.h"
 #include "TexUnpackBlob.h"
 #include "WebGLFormats.h"
@@ -2129,15 +2134,47 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
     }
 
     case LOCAL_GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS:
+      if(StaticPrefs::privacy_randomizeFingerprinting()){
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_COMBINED_TEXTURE_IMAGE_UNITS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          retval.set(JS::NumberValue(override));
+          return;
+        }
+      }
       retval.set(JS::NumberValue(limits.maxTexUnits));
       return;
     case LOCAL_GL_MAX_TEXTURE_SIZE:
+      if(StaticPrefs::privacy_randomizeFingerprinting()){
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_TEXTURE_SIZE", &override);
+        if (NS_SUCCEEDED(rv)) {
+          retval.set(JS::NumberValue(override));
+          return;
+        }
+      }
       retval.set(JS::NumberValue(limits.maxTex2dSize));
       return;
     case LOCAL_GL_MAX_CUBE_MAP_TEXTURE_SIZE:
+      if(StaticPrefs::privacy_randomizeFingerprinting()){
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_CUBE_MAP_TEXTURE_SIZE", &override);
+        if (NS_SUCCEEDED(rv)) {
+          retval.set(JS::NumberValue(override));
+          return;
+        }
+      }
       retval.set(JS::NumberValue(limits.maxTexCubeSize));
       return;
     case LOCAL_GL_MAX_VERTEX_ATTRIBS:
+      if(StaticPrefs::privacy_randomizeFingerprinting()){
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_VERTEX_ATTRIBS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          retval.set(JS::NumberValue(override));
+          return;
+        }
+      }
       retval.set(JS::NumberValue(limits.maxVertexAttribs));
       return;
 
@@ -2184,11 +2221,83 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
       return;
 
     case LOCAL_GL_ALIASED_POINT_SIZE_RANGE:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        nsAutoString override;
+        nsresult result = mozilla::Preferences::GetString("cmc.webgl.metaData.ALIASED_POINT_SIZE_RANGE", override);
+        if (NS_SUCCEEDED(result)) {
+          // Convert nsAutoString to a vector of floats
+          std::vector<float> lineWidthRange;
+          nsAString::const_iterator start, end;
+          override.BeginReading(start);
+          override.EndReading(end);
+          while (start != end) {
+            nsAString::const_iterator next = start;
+            if (FindCharInReadable(',', next, end)) {
+              nsAutoString token(Substring(start, next));
+              nsresult errorCode;
+              lineWidthRange.push_back(token.ToFloat(&errorCode));
+              if (NS_FAILED(errorCode)) {
+                // Handle the error, e.g., log it or set a default value
+                lineWidthRange.push_back(0.0f); // Example default value
+              }
+              start = next;
+              ++start; // Skip the comma
+            } else {
+              nsAutoString token(Substring(start, end));
+              nsresult errorCode;
+              lineWidthRange.push_back(token.ToFloat(&errorCode));
+              if (NS_FAILED(errorCode)) {
+                // Handle the error, e.g., log it or set a default value
+                lineWidthRange.push_back(0.0f); // Example default value
+              }
+              break;
+            }
+          }
+          retval.set(Create<dom::Float32Array>(cx, this, Span(lineWidthRange), rv));
+          return;
+        }
+      }
       retval.set(
           Create<dom::Float32Array>(cx, this, limits.pointSizeRange, rv));
       return;
 
     case LOCAL_GL_ALIASED_LINE_WIDTH_RANGE:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        nsAutoString override;
+        nsresult result = mozilla::Preferences::GetString("cmc.webgl.metaData.ALIASED_LINE_WIDTH_RANGE", override);
+        if (NS_SUCCEEDED(result)) {
+          // Convert nsAutoString to a vector of floats
+          std::vector<float> lineWidthRange;
+          nsAString::const_iterator start, end;
+          override.BeginReading(start);
+          override.EndReading(end);
+          while (start != end) {
+            nsAString::const_iterator next = start;
+            if (FindCharInReadable(',', next, end)) {
+              nsAutoString token(Substring(start, next));
+              nsresult errorCode;
+              lineWidthRange.push_back(token.ToFloat(&errorCode));
+              if (NS_FAILED(errorCode)) {
+                // Handle the error, e.g., log it or set a default value
+                lineWidthRange.push_back(0.0f); // Example default value
+              }
+              start = next;
+              ++start; // Skip the comma
+            } else {
+              nsAutoString token(Substring(start, end));
+              nsresult errorCode;
+              lineWidthRange.push_back(token.ToFloat(&errorCode));
+              if (NS_FAILED(errorCode)) {
+                // Handle the error, e.g., log it or set a default value
+                lineWidthRange.push_back(0.0f); // Example default value
+              }
+              break;
+            }
+          }
+          retval.set(Create<dom::Float32Array>(cx, this, Span(lineWidthRange), rv));
+          return;
+        }
+      }
       retval.set(
           Create<dom::Float32Array>(cx, this, limits.lineWidthRange, rv));
       return;
@@ -2204,6 +2313,44 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
 
     // 2 ints
     case LOCAL_GL_MAX_VIEWPORT_DIMS: {
+      if(StaticPrefs::privacy_randomizeFingerprinting()){
+        nsAutoString override;
+        nsresult result = mozilla::Preferences::GetString("cmc.webgl.metaData.MAX_VIEWPORT_DIMS", override);
+        if (NS_SUCCEEDED(result)) {
+          // Convert nsAutoString to a vector of ints
+          std::vector<int32_t> _maxViewportDim;
+          nsAString::const_iterator start, end;
+          override.BeginReading(start);
+          override.EndReading(end);
+          while (start != end) {
+            nsAString::const_iterator next = start;
+            if (FindCharInReadable(',', next, end)) {
+              nsAutoString token(Substring(start, next));
+              nsresult errorCode;
+              // Convert token to UTF-8 and then to int
+              std::string tokenUTF8 = NS_ConvertUTF16toUTF8(token).get();
+              int value = std::stoi(tokenUTF8, nullptr, 10);
+              _maxViewportDim.push_back(value);
+              start = next;
+              ++start; // Skip the comma
+            } else {
+              nsAutoString token(Substring(start, end));
+              nsresult errorCode;
+              // Convert token to UTF-8 and then to int
+              std::string tokenUTF8 = NS_ConvertUTF16toUTF8(token).get();
+              int value = std::stoi(tokenUTF8, nullptr, 10);
+              _maxViewportDim.push_back(value);
+              break;
+            }
+          }
+          // Assuming you want to use the first element of _maxViewportDim
+          if (!_maxViewportDim.empty()) {
+            const auto dimsFake = std::array<int32_t, 2>{_maxViewportDim[0], _maxViewportDim[0]};
+            retval.set(Create<dom::Int32Array>(cx, this, dimsFake, rv));
+            return;
+          }
+        }
+      }
       auto maxViewportDim = BitwiseCast<int32_t>(limits.maxViewportDim);
       const auto dims = std::array<int32_t, 2>{maxViewportDim, maxViewportDim};
       retval.set(Create<dom::Int32Array>(cx, this, dims, rv));
@@ -2288,19 +2435,51 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
         return;
 
       case LOCAL_GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS:
+        if(StaticPrefs::privacy_randomizeFingerprinting()){
+          int32_t override;
+          nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS", &override);
+          if (NS_SUCCEEDED(rv)) {
+            retval.set(JS::NumberValue(override));
+            return;
+          }
+        }
         retval.set(
             JS::NumberValue(webgl::kMaxTransformFeedbackSeparateAttribs));
         return;
       case LOCAL_GL_MAX_UNIFORM_BUFFER_BINDINGS:
+        if(StaticPrefs::privacy_randomizeFingerprinting()){
+          int32_t override;
+          nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_UNIFORM_BUFFER_BINDINGS", &override);
+          if (NS_SUCCEEDED(rv)) {
+            retval.set(JS::NumberValue(override));
+            return;
+          }
+        }
         retval.set(JS::NumberValue(limits.maxUniformBufferBindings));
         return;
       case LOCAL_GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT:
+        if(StaticPrefs::privacy_randomizeFingerprinting()){
+          int32_t override;
+          nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.UNIFORM_BUFFER_OFFSET_ALIGNMENT", &override);
+          if (NS_SUCCEEDED(rv)) {
+            retval.set(JS::NumberValue(override));
+            return;
+          }
+        }
         retval.set(JS::NumberValue(limits.uniformBufferOffsetAlignment));
         return;
       case LOCAL_GL_MAX_3D_TEXTURE_SIZE:
         retval.set(JS::NumberValue(limits.maxTex3dSize));
         return;
       case LOCAL_GL_MAX_ARRAY_TEXTURE_LAYERS:
+        if(StaticPrefs::privacy_randomizeFingerprinting()){
+          int32_t override;
+          nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_ARRAY_TEXTURE_LAYERS", &override);
+          if (NS_SUCCEEDED(rv)) {
+            retval.set(JS::NumberValue(override));
+            return;
+          }
+        }
         retval.set(JS::NumberValue(limits.maxTexArrayLayers));
         return;
 
@@ -2357,10 +2536,26 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
 
     switch (pname) {
       case LOCAL_GL_VENDOR:
+        if(StaticPrefs::privacy_randomizeFingerprinting()){
+          nsAutoString override;
+          nsresult result = mozilla::Preferences::GetString("cmc.webgl.metaData.VENDOR", override);
+          if (NS_SUCCEEDED(result)) {
+            ret = Some(std::string{NS_ConvertUTF16toUTF8(override).get()});
+            return;
+          }
+        }
         ret = Some(std::string{"Mozilla"});
         break;
 
       case LOCAL_GL_RENDERER: {
+        if(StaticPrefs::privacy_randomizeFingerprinting()){
+          nsAutoString override;
+          nsresult result = mozilla::Preferences::GetString("cmc.webgl.metaData.RENDERER", override);
+          if (NS_SUCCEEDED(result)) {
+            ret = Some(std::string{NS_ConvertUTF16toUTF8(override).get()});
+            return;
+          }
+        }
         bool allowRenderer = StaticPrefs::webgl_enable_renderer_query();
         if (ShouldResistFingerprinting(RFPTarget::WebGLRenderInfo)) {
           allowRenderer = false;
@@ -2378,6 +2573,14 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
       }
 
       case LOCAL_GL_VERSION:
+        if(StaticPrefs::privacy_randomizeFingerprinting()){
+          nsAutoString override;
+          nsresult result = mozilla::Preferences::GetString("cmc.webgl.metaData.VERSION", override);
+          if (NS_SUCCEEDED(result)) {
+            ret = Some(std::string{NS_ConvertUTF16toUTF8(override).get()});
+            return;
+          }
+        }
         if (mIsWebGL2) {
           ret = Some(std::string{"WebGL 2.0"});
         } else {
@@ -2386,6 +2589,14 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
         break;
 
       case LOCAL_GL_SHADING_LANGUAGE_VERSION:
+        if(StaticPrefs::privacy_randomizeFingerprinting()){
+          nsAutoString override;
+          nsresult result = mozilla::Preferences::GetString("cmc.webgl.metaData.SHADING_LANGUAGE_VERSION", override);
+          if (NS_SUCCEEDED(result)) {
+            ret = Some(std::string{NS_ConvertUTF16toUTF8(override).get()});
+            return;
+          }
+        }
         if (mIsWebGL2) {
           ret = Some(std::string{"WebGL GLSL ES 3.00"});
         } else {
@@ -2402,6 +2613,14 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
 
         switch (pname) {
           case dom::WEBGL_debug_renderer_info_Binding::UNMASKED_RENDERER_WEBGL:
+            if(StaticPrefs::privacy_randomizeFingerprinting()){
+              nsAutoString override;
+              nsresult result = mozilla::Preferences::GetString("cmc.webgl.metaData.UNMASKED_RENDERER_WEBGL", override);
+              if (NS_SUCCEEDED(result)) {
+                ret = Some(std::string{NS_ConvertUTF16toUTF8(override).get()});
+                return;
+              }
+            }
             if (ShouldResistFingerprinting(RFPTarget::WebGLRenderInfo)) {
               ret = Some("Mozilla"_ns);
             } else {
@@ -2413,6 +2632,14 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
             break;
 
           case dom::WEBGL_debug_renderer_info_Binding::UNMASKED_VENDOR_WEBGL:
+            if(StaticPrefs::privacy_randomizeFingerprinting()){
+              nsAutoString override;
+              nsresult result = mozilla::Preferences::GetString("cmc.webgl.metaData.UNMASKED_VENDOR_WEBGL", override);
+              if (NS_SUCCEEDED(result)) {
+                ret = Some(std::string{NS_ConvertUTF16toUTF8(override).get()});
+                return;
+              }
+            }
             ret = ShouldResistFingerprinting(RFPTarget::WebGLRenderInfo)
                       ? Some("Mozilla"_ns)
                       : GetUnmaskedVendor();

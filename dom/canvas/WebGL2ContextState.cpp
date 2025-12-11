@@ -13,6 +13,9 @@
 #include "WebGLSampler.h"
 #include "WebGLTransformFeedback.h"
 #include "WebGLVertexArray.h"
+#include "mozilla/Preferences.h"
+#include "nsError.h"
+#include "mozilla/StaticPrefs_privacy.h"
 
 namespace mozilla {
 
@@ -54,26 +57,137 @@ Maybe<double> WebGL2Context::GetParameter(GLenum pname) {
 
     /* GLint */
     case LOCAL_GL_MAX_COMBINED_UNIFORM_BLOCKS:
-    case LOCAL_GL_MAX_ELEMENTS_INDICES:
-    case LOCAL_GL_MAX_ELEMENTS_VERTICES:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_COMBINED_UNIFORM_BLOCKS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
+      [[fallthrough]];
     case LOCAL_GL_MAX_FRAGMENT_INPUT_COMPONENTS:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_FRAGMENT_INPUT_COMPONENTS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
+      [[fallthrough]];
     case LOCAL_GL_MAX_FRAGMENT_UNIFORM_BLOCKS:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_FRAGMENT_UNIFORM_BLOCKS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
+      [[fallthrough]];
     case LOCAL_GL_MAX_FRAGMENT_UNIFORM_COMPONENTS:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_FRAGMENT_UNIFORM_COMPONENTS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
+      [[fallthrough]];
     case LOCAL_GL_MAX_PROGRAM_TEXEL_OFFSET:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_PROGRAM_TEXEL_OFFSET", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
+      [[fallthrough]];
     case LOCAL_GL_MAX_SAMPLES:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_SAMPLES", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
+      [[fallthrough]];
     case LOCAL_GL_MAX_TEXTURE_LOD_BIAS:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_TEXTURE_LOD_BIAS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
+      [[fallthrough]];
     case LOCAL_GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
+      [[fallthrough]];
     case LOCAL_GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
+      [[fallthrough]];
     case LOCAL_GL_MAX_VERTEX_OUTPUT_COMPONENTS:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_VERTEX_OUTPUT_COMPONENTS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
+      [[fallthrough]];
     case LOCAL_GL_MAX_VERTEX_UNIFORM_BLOCKS:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_VERTEX_UNIFORM_BLOCKS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
+      [[fallthrough]];
     case LOCAL_GL_MAX_VERTEX_UNIFORM_COMPONENTS:
-    case LOCAL_GL_MIN_PROGRAM_TEXEL_OFFSET: {
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_VERTEX_UNIFORM_COMPONENTS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
+      [[fallthrough]];
+    case LOCAL_GL_MIN_PROGRAM_TEXEL_OFFSET:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MIN_PROGRAM_TEXEL_OFFSET", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
+      [[fallthrough]];
+    case LOCAL_GL_MAX_ELEMENTS_INDICES:
+    case LOCAL_GL_MAX_ELEMENTS_VERTICES: {
       GLint val;
       gl->fGetIntegerv(pname, &val);
       return Some(val);
     }
 
     case LOCAL_GL_MAX_VARYING_COMPONENTS: {
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_VARYING_COMPONENTS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
       // On OS X Core Profile this is buggy.  The spec says that the
       // value is 4 * GL_MAX_VARYING_VECTORS
       GLint val;
@@ -91,8 +205,31 @@ Maybe<double> WebGL2Context::GetParameter(GLenum pname) {
       [[fallthrough]];
 
     case LOCAL_GL_MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
+      [[fallthrough]];
     case LOCAL_GL_MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS:
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
+      [[fallthrough]];
     case LOCAL_GL_MAX_UNIFORM_BLOCK_SIZE: {
+      if (StaticPrefs::privacy_randomizeFingerprinting()) {
+        int32_t override;
+        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_UNIFORM_BLOCK_SIZE", &override);
+        if (NS_SUCCEEDED(rv)) {
+          return Some(override);
+        }
+      }
       GLint64 val;
       gl->fGetInteger64v(pname, &val);
       return Some(static_cast<double>(val));

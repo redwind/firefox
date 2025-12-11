@@ -298,6 +298,15 @@ void Navigator::GetUserAgent(nsAString& aUserAgent, CallerType aCallerType,
 void Navigator::GetAppCodeName(nsAString& aAppCodeName, ErrorResult& aRv) {
   nsresult rv;
 
+  if(StaticPrefs::privacy_randomizeFingerprinting()){
+    nsAutoString override;
+    rv = mozilla::Preferences::GetString("cmc.navigator.appCodeName", override);
+    if (NS_SUCCEEDED(rv)) {
+      aAppCodeName = override;
+      return;
+    }
+  }
+
   nsCOMPtr<nsIHttpProtocolHandler> service(
       do_GetService(NS_NETWORK_PROTOCOL_CONTRACTID_PREFIX "http", &rv));
   if (NS_WARN_IF(NS_FAILED(rv))) {
@@ -328,6 +337,14 @@ void Navigator::GetAppVersion(nsAString& aAppVersion, CallerType aCallerType,
 }
 
 void Navigator::GetAppName(nsAString& aAppName) const {
+  if(StaticPrefs::privacy_randomizeFingerprinting()){
+    nsAutoString override;
+    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.appName", override);
+    if (NS_SUCCEEDED(rv)) {
+      aAppName = override;
+      return;
+    }
+  }
   aAppName.AssignLiteral("Netscape");
 }
 
@@ -451,6 +468,15 @@ void Navigator::GetPlatform(nsAString& aPlatform, CallerType aCallerType,
 
 void Navigator::GetOscpu(nsAString& aOSCPU, CallerType aCallerType,
                          ErrorResult& aRv) const {
+  nsAutoString override;
+  if(StaticPrefs::privacy_randomizeFingerprinting()){
+    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.oscpu", override);
+    if (NS_SUCCEEDED(rv)) {
+      aOSCPU = override;
+      return;
+    }
+  }
+
   if (aCallerType != CallerType::System) {
     // If fingerprinting resistance is on, we will spoof this value. See
     // nsRFPService.h for details about spoofed values.
@@ -486,16 +512,52 @@ void Navigator::GetOscpu(nsAString& aOSCPU, CallerType aCallerType,
   CopyASCIItoUTF16(oscpu, aOSCPU);
 }
 
-void Navigator::GetVendor(nsAString& aVendor) { aVendor.Truncate(); }
+void Navigator::GetVendor(nsAString& aVendor) {
+  if(StaticPrefs::privacy_randomizeFingerprinting()){
+    nsAutoString override;
+    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.vendorSub", override);
+    if (NS_SUCCEEDED(rv)) {
+      aVendor = override;
+      return;
+    }
+  }
+  aVendor.Truncate();
+}
 
-void Navigator::GetVendorSub(nsAString& aVendorSub) { aVendorSub.Truncate(); }
+void Navigator::GetVendorSub(nsAString& aVendorSub) {
+  if(StaticPrefs::privacy_randomizeFingerprinting()){
+    nsAutoString override;
+    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.vendorSub", override);
+    if (NS_SUCCEEDED(rv)) {
+      aVendorSub = override;
+      return;
+    }
+  }
+  aVendorSub.Truncate();
+}
 
 void Navigator::GetProduct(nsAString& aProduct) {
+  if(StaticPrefs::privacy_randomizeFingerprinting()){
+    nsAutoString override;
+    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.product", override);
+    if (NS_SUCCEEDED(rv)) {
+      aProduct = override;
+      return;
+    }
+  }
   aProduct.AssignLiteral("Gecko");
 }
 
 void Navigator::GetProductSub(nsAString& aProductSub) {
   // Legacy build date hardcoded for backward compatibility (bug 776376)
+  if(StaticPrefs::privacy_randomizeFingerprinting()){
+    nsAutoString override;
+    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.productSub", override);
+    if (NS_SUCCEEDED(rv)) {
+      aProductSub = override;
+      return;
+    }
+  }
   aProductSub.AssignLiteral(LEGACY_UA_GECKO_TRAIL);
 }
 
@@ -546,6 +608,9 @@ StorageManager* Navigator::Storage() {
 }
 
 bool Navigator::CookieEnabled() {
+  if(StaticPrefs::privacy_randomizeFingerprinting()){
+    return Preferences::GetBool("cmc.navigator.cookieEnabled", true);
+  }
   // Check whether an exception overrides the global cookie behavior
   // Note that the code for getting the URI here matches that in
   // nsHTMLDocument::SetCookie.
@@ -610,6 +675,15 @@ bool Navigator::OnLine() {
 
 void Navigator::GetBuildID(nsAString& aBuildID, CallerType aCallerType,
                            ErrorResult& aRv) const {
+  if(StaticPrefs::privacy_randomizeFingerprinting()){
+    nsAutoString override;
+    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.buildID", override);
+    if (NS_SUCCEEDED(rv)) {
+      aBuildID = override;
+      return;
+    }
+  }
+
   if (aCallerType != CallerType::System) {
     // If fingerprinting resistance is on, we will spoof this value. See
     // nsRFPService.h for details about spoofed values.
@@ -686,6 +760,9 @@ bool Navigator::GlobalPrivacyControl() {
 }
 
 uint64_t Navigator::HardwareConcurrency() {
+  if(StaticPrefs::privacy_randomizeFingerprinting()){
+    return Preferences::GetUint("cmc.navigator.hardwareConcurrency", 1);
+  }
   workerinternals::RuntimeService* rts =
       workerinternals::RuntimeService::GetOrCreateService();
   if (!rts) {
@@ -1551,6 +1628,10 @@ bool Navigator::CanShare(const ShareData& aData) {
     return false;
   }
 
+  if(StaticPrefs::privacy_randomizeFingerprinting()){
+    return Preferences::GetBool("cmc.navigator.canShare", false);
+  }
+
   if (!FeaturePolicyUtils::IsFeatureAllowed(mWindow->GetExtantDoc(),
                                             u"web-share"_ns)) {
     return false;
@@ -2001,6 +2082,16 @@ nsresult Navigator::GetPlatform(nsAString& aPlatform, Document* aCallerDoc,
                                 bool aUsePrefOverriddenValue) {
   MOZ_ASSERT(NS_IsMainThread());
 
+  nsAutoString override;
+
+  if(aUsePrefOverriddenValue && StaticPrefs::privacy_randomizeFingerprinting()){
+    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.platform", override);
+    if (NS_SUCCEEDED(rv)) {
+      aPlatform = override;
+      return NS_OK;
+    }
+  }
+
   // navigator.platform is the same for default and spoofed values. The
   // "general.platform.override" pref should override the default platform,
   // but the spoofed platform should override the pref.
@@ -2034,6 +2125,15 @@ nsresult Navigator::GetPlatform(nsAString& aPlatform, Document* aCallerDoc,
 nsresult Navigator::GetAppVersion(nsAString& aAppVersion, Document* aCallerDoc,
                                   bool aUsePrefOverriddenValue) {
   MOZ_ASSERT(NS_IsMainThread());
+
+  if(StaticPrefs::privacy_randomizeFingerprinting() && aUsePrefOverriddenValue){
+    nsAutoString override;
+    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.appVersion", override);
+    if (NS_SUCCEEDED(rv)) {
+      aAppVersion = override;
+      return NS_OK;
+    }
+  }
 
   if (aUsePrefOverriddenValue) {
     // If fingerprinting resistance is on, we will spoof this value. See
@@ -2084,6 +2184,15 @@ nsresult Navigator::GetUserAgent(nsPIDOMWindowInner* aWindow,
                                  Maybe<bool> aShouldResistFingerprinting,
                                  nsAString& aUserAgent) {
   MOZ_ASSERT(NS_IsMainThread());
+
+  if(StaticPrefs::privacy_randomizeFingerprinting()){
+    nsAutoString override;
+    nsresult rv = mozilla::Preferences::GetString("cmc.userAgent", override);
+    if (NS_SUCCEEDED(rv)) {
+      aUserAgent = override;
+      return NS_OK;
+    }
+  }
 
   /*
     ResistFingerprinting is migrating to fine-grained control based off

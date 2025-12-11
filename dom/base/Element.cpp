@@ -65,6 +65,7 @@
 #include "mozilla/StaticAnalysisFunctions.h"
 #include "mozilla/StaticPrefs_dom.h"
 #include "mozilla/StaticPrefs_full_screen_api.h"
+#include "mozilla/Preferences.h"
 #include "mozilla/StaticString.h"
 #include "mozilla/TextControlElement.h"
 #include "mozilla/TextEditor.h"
@@ -1123,6 +1124,20 @@ already_AddRefed<DOMRectList> Element::GetClientRects() {
   nsLayoutUtils::GetAllInFlowRects(
       frame, nsLayoutUtils::GetContainingBlockForClientRect(frame), &builder,
       nsLayoutUtils::GetAllInFlowRectsFlag::AccountForTransforms);
+
+  float noise = Preferences::GetFloat("cmc.hardware.audioNoise", 0.0);
+    // Apply noise to each rect in the list
+  // Apply noise to each rect in the list using the public interface
+  uint32_t length = rectList->Length();
+  for (uint32_t i = 0; i < length; ++i) {
+    RefPtr<DOMRect> rect = rectList->Item(i);
+    if (rect) {
+
+      rect->SetRect(rect->X() + noise, rect->Y() + noise,
+                    rect->Width() + noise, rect->Height() + noise);
+    }
+  }
+
   return rectList.forget();
 }
 
