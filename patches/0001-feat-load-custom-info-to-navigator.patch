@@ -1,0 +1,282 @@
+From d51f2a13f33086ca012f555d65f171c25f066032 Mon Sep 17 00:00:00 2001
+From: RedWind <spkt06@gmail.com>
+Date: Wed, 26 Mar 2025 09:01:31 +0700
+Subject: [PATCH 01/14] feat: load custom info to navigator
+
+---
+ dom/base/Navigator.cpp                   | 113 ++++++++++++++++++++++-
+ modules/libpref/Preferences.cpp          |   4 +
+ modules/libpref/init/StaticPrefList.yaml |   5 +
+ modules/libpref/init/all.js              |   1 +
+ netwerk/protocol/http/nsHttpHandler.cpp  |  10 ++
+ 5 files changed, 131 insertions(+), 2 deletions(-)
+
+diff --git a/dom/base/Navigator.cpp b/dom/base/Navigator.cpp
+index ba5c82da0da7..4cfe78003221 100644
+--- a/dom/base/Navigator.cpp
++++ b/dom/base/Navigator.cpp
+@@ -295,6 +295,15 @@ void Navigator::GetUserAgent(nsAString& aUserAgent, CallerType aCallerType,
+ void Navigator::GetAppCodeName(nsAString& aAppCodeName, ErrorResult& aRv) {
+   nsresult rv;
+ 
++  if(StaticPrefs::privacy_randomizeFingerprinting()){
++    nsAutoString override;
++    rv = mozilla::Preferences::GetString("gpm.navigator.appCodeName", override);
++    if (NS_SUCCEEDED(rv)) {
++      aAppCodeName = override;
++      return;
++    }
++  }
++
+   nsCOMPtr<nsIHttpProtocolHandler> service(
+       do_GetService(NS_NETWORK_PROTOCOL_CONTRACTID_PREFIX "http", &rv));
+   if (NS_WARN_IF(NS_FAILED(rv))) {
+@@ -325,6 +334,14 @@ void Navigator::GetAppVersion(nsAString& aAppVersion, CallerType aCallerType,
+ }
+ 
+ void Navigator::GetAppName(nsAString& aAppName) const {
++  if(StaticPrefs::privacy_randomizeFingerprinting()){
++    nsAutoString override;
++    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.appName", override);
++    if (NS_SUCCEEDED(rv)) {
++      aAppName = override;
++      return;
++    }
++  }
+   aAppName.AssignLiteral("Netscape");
+ }
+ 
+@@ -448,6 +465,15 @@ void Navigator::GetPlatform(nsAString& aPlatform, CallerType aCallerType,
+ 
+ void Navigator::GetOscpu(nsAString& aOSCPU, CallerType aCallerType,
+                          ErrorResult& aRv) const {
++  nsAutoString override;
++  if(StaticPrefs::privacy_randomizeFingerprinting()){
++    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.oscpu", override);
++    if (NS_SUCCEEDED(rv)) {
++      aOSCPU = override;
++      return;
++    }
++  }
++
+   if (aCallerType != CallerType::System) {
+     // If fingerprinting resistance is on, we will spoof this value. See
+     // nsRFPService.h for details about spoofed values.
+@@ -483,16 +509,52 @@ void Navigator::GetOscpu(nsAString& aOSCPU, CallerType aCallerType,
+   CopyASCIItoUTF16(oscpu, aOSCPU);
+ }
+ 
+-void Navigator::GetVendor(nsAString& aVendor) { aVendor.Truncate(); }
++void Navigator::GetVendor(nsAString& aVendor) {
++  if(StaticPrefs::privacy_randomizeFingerprinting()){
++    nsAutoString override;
++    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.vendorSub", override);
++    if (NS_SUCCEEDED(rv)) {
++      aVendor = override;
++      return;
++    }
++  }
++  aVendor.Truncate();
++}
+ 
+-void Navigator::GetVendorSub(nsAString& aVendorSub) { aVendorSub.Truncate(); }
++void Navigator::GetVendorSub(nsAString& aVendorSub) {
++  if(StaticPrefs::privacy_randomizeFingerprinting()){
++    nsAutoString override;
++    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.vendorSub", override);
++    if (NS_SUCCEEDED(rv)) {
++      aVendorSub = override;
++      return;
++    }
++  }
++  aVendorSub.Truncate();
++}
+ 
+ void Navigator::GetProduct(nsAString& aProduct) {
++  if(StaticPrefs::privacy_randomizeFingerprinting()){
++    nsAutoString override;
++    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.product", override);
++    if (NS_SUCCEEDED(rv)) {
++      aProduct = override;
++      return;
++    }
++  }
+   aProduct.AssignLiteral("Gecko");
+ }
+ 
+ void Navigator::GetProductSub(nsAString& aProductSub) {
+   // Legacy build date hardcoded for backward compatibility (bug 776376)
++  if(StaticPrefs::privacy_randomizeFingerprinting()){
++    nsAutoString override;
++    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.productSub", override);
++    if (NS_SUCCEEDED(rv)) {
++      aProductSub = override;
++      return;
++    }
++  }
+   aProductSub.AssignLiteral(LEGACY_UA_GECKO_TRAIL);
+ }
+ 
+@@ -543,6 +605,9 @@ StorageManager* Navigator::Storage() {
+ }
+ 
+ bool Navigator::CookieEnabled() {
++  if(StaticPrefs::privacy_randomizeFingerprinting()){
++    return Preferences::GetBool("gpm.navigator.cookieEnabled", true);
++  }
+   // Check whether an exception overrides the global cookie behavior
+   // Note that the code for getting the URI here matches that in
+   // nsHTMLDocument::SetCookie.
+@@ -602,6 +667,15 @@ bool Navigator::OnLine() {
+ 
+ void Navigator::GetBuildID(nsAString& aBuildID, CallerType aCallerType,
+                            ErrorResult& aRv) const {
++  if(StaticPrefs::privacy_randomizeFingerprinting()){
++    nsAutoString override;
++    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.buildID", override);
++    if (NS_SUCCEEDED(rv)) {
++      aBuildID = override;
++      return;
++    }
++  }
++
+   if (aCallerType != CallerType::System) {
+     // If fingerprinting resistance is on, we will spoof this value. See
+     // nsRFPService.h for details about spoofed values.
+@@ -684,6 +758,9 @@ bool Navigator::GlobalPrivacyControl() {
+ }
+ 
+ uint64_t Navigator::HardwareConcurrency() {
++  if(StaticPrefs::privacy_randomizeFingerprinting()){
++    return Preferences::GetUint("gpm.navigator.hardwareConcurrency", 1);
++  }
+   workerinternals::RuntimeService* rts =
+       workerinternals::RuntimeService::GetOrCreateService();
+   if (!rts) {
+@@ -1547,6 +1624,10 @@ bool Navigator::CanShare(const ShareData& aData) {
+     return false;
+   }
+ 
++  if(StaticPrefs::privacy_randomizeFingerprinting()){
++    return Preferences::GetBool("gpm.navigator.canShare", false);
++  }
++
+   if (!FeaturePolicyUtils::IsFeatureAllowed(mWindow->GetExtantDoc(),
+                                             u"web-share"_ns)) {
+     return false;
+@@ -1991,6 +2072,16 @@ nsresult Navigator::GetPlatform(nsAString& aPlatform, Document* aCallerDoc,
+                                 bool aUsePrefOverriddenValue) {
+   MOZ_ASSERT(NS_IsMainThread());
+ 
++  nsAutoString override;
++
++  if(aUsePrefOverriddenValue && StaticPrefs::privacy_randomizeFingerprinting()){
++    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.platform", override);
++    if (NS_SUCCEEDED(rv)) {
++      aPlatform = override;
++      return NS_OK;
++    }
++  }
++
+   // navigator.platform is the same for default and spoofed values. The
+   // "general.platform.override" pref should override the default platform,
+   // but the spoofed platform should override the pref.
+@@ -2025,6 +2116,15 @@ nsresult Navigator::GetAppVersion(nsAString& aAppVersion, Document* aCallerDoc,
+                                   bool aUsePrefOverriddenValue) {
+   MOZ_ASSERT(NS_IsMainThread());
+ 
++  if(StaticPrefs::privacy_randomizeFingerprinting() && aUsePrefOverriddenValue){
++    nsAutoString override;
++    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.appVersion", override);
++    if (NS_SUCCEEDED(rv)) {
++      aAppVersion = override;
++      return NS_OK;
++    }
++  }
++
+   if (aUsePrefOverriddenValue) {
+     // If fingerprinting resistance is on, we will spoof this value. See
+     // nsRFPService.h for details about spoofed values.
+@@ -2075,6 +2175,15 @@ nsresult Navigator::GetUserAgent(nsPIDOMWindowInner* aWindow,
+                                  nsAString& aUserAgent) {
+   MOZ_ASSERT(NS_IsMainThread());
+ 
++  if(StaticPrefs::privacy_randomizeFingerprinting()){
++    nsAutoString override;
++    nsresult rv = mozilla::Preferences::GetString("gpm.userAgent", override);
++    if (NS_SUCCEEDED(rv)) {
++      aUserAgent = override;
++      return NS_OK;
++    }
++  }
++
+   /*
+     ResistFingerprinting is migrating to fine-grained control based off
+     either a channel or Principal+OriginAttributes
+diff --git a/modules/libpref/Preferences.cpp b/modules/libpref/Preferences.cpp
+index ca4f8ce95a5f..65331f8cf5ee 100644
+--- a/modules/libpref/Preferences.cpp
++++ b/modules/libpref/Preferences.cpp
+@@ -6233,6 +6233,10 @@ static bool ShouldSanitizePreference(const Pref* const aPref) {
+     return false;
+   }
+ 
++  if (strncmp(prefName, "gpm.", 4) == 0) {
++    return false;
++  }
++
+   // First check against the denylist.
+   // The services pref is an annoying one - it's much easier to blocklist
+   // the whole branch and then add this one check to let this one annoying
+diff --git a/modules/libpref/init/StaticPrefList.yaml b/modules/libpref/init/StaticPrefList.yaml
+index 5c5992d7b32e..363448290311 100644
+--- a/modules/libpref/init/StaticPrefList.yaml
++++ b/modules/libpref/init/StaticPrefList.yaml
+@@ -15357,6 +15357,11 @@
+   value: false
+   mirror: always
+ 
++- name: privacy.randomizeFingerprinting
++  type: bool
++  value: true
++  mirror: always
++
+ #---------------------------------------------------------------------------
+ # Prefs starting with "prompts."
+ #---------------------------------------------------------------------------
+diff --git a/modules/libpref/init/all.js b/modules/libpref/init/all.js
+index f0250a901da5..5ad5f2221ec4 100644
+--- a/modules/libpref/init/all.js
++++ b/modules/libpref/init/all.js
+@@ -877,6 +877,7 @@ pref("privacy.purge_trackers.max_purge_count", 100);
+ // user interaction (even if they don't have user
+ // interaction directly).
+ pref("privacy.purge_trackers.consider_entity_list", false);
++pref("privacy.randomizeFingerprinting", true);
+ 
+ pref("dom.event.contextmenu.enabled",       true);
+ 
+diff --git a/netwerk/protocol/http/nsHttpHandler.cpp b/netwerk/protocol/http/nsHttpHandler.cpp
+index 95b5382f49c2..dc4c125acd69 100644
+--- a/netwerk/protocol/http/nsHttpHandler.cpp
++++ b/netwerk/protocol/http/nsHttpHandler.cpp
+@@ -854,6 +854,16 @@ uint8_t nsHttpHandler::UrgencyFromCoSFlags(uint32_t cos,
+ //-----------------------------------------------------------------------------
+ 
+ const nsCString& nsHttpHandler::UserAgent(bool aShouldResistFingerprinting) {
++
++
++  if(StaticPrefs::privacy_randomizeFingerprinting()){
++    nsresult rv = mozilla::Preferences::GetCString("gpm.userAgent", mUserAgentOverride);
++    if (NS_SUCCEEDED(rv)) {
++      //convert nsAutoString to nsCString
++      return mUserAgentOverride;
++    }
++  }
++
+   if (aShouldResistFingerprinting && !mSpoofedUserAgent.IsEmpty()) {
+     LOG(("using spoofed userAgent : %s\n", mSpoofedUserAgent.get()));
+     return mSpoofedUserAgent;
+-- 
+2.47.1.windows.1
+

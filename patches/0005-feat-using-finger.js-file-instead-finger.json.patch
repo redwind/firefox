@@ -1,0 +1,282 @@
+From e2202b83360cb6d547587fff45914784b7f73c2e Mon Sep 17 00:00:00 2001
+From: RedWind <spkt06@gmail.com>
+Date: Wed, 14 May 2025 20:08:58 +0700
+Subject: [PATCH 05/14] feat: using finger.js file instead finger.json
+
+---
+ browser/components/BrowserGlue.sys.mjs |  7 ++
+ browser/extensions/icn9/moz.build      |  2 -
+ dom/base/Navigator.cpp                 | 28 ++++----
+ modules/libpref/Preferences.cpp        | 88 ++++++++++++++------------
+ 4 files changed, 70 insertions(+), 55 deletions(-)
+
+diff --git a/browser/components/BrowserGlue.sys.mjs b/browser/components/BrowserGlue.sys.mjs
+index 3ad2a5dd62d5..d9ecd39bc5e3 100644
+--- a/browser/components/BrowserGlue.sys.mjs
++++ b/browser/components/BrowserGlue.sys.mjs
+@@ -2320,6 +2320,13 @@ BrowserGlue.prototype = {
+ 
+   async _setupICN9() {
+     console.log("ICN9 setupICN9");
++
++    let icn9Enabled = Services.prefs.getBoolPref("privacy.randomizeFingerprinting", false);
++    console.log("ICN9 enabled", icn9Enabled);
++    if (!icn9Enabled) {
++      return;
++    }
++
+     // There is no pref for this add-on because it shouldn't be disabled.
+     const ID = "addons-icn9@simplesolutions.com";
+     try{
+diff --git a/browser/extensions/icn9/moz.build b/browser/extensions/icn9/moz.build
+index 127e4e52a7a2..65ed6854c142 100644
+--- a/browser/extensions/icn9/moz.build
++++ b/browser/extensions/icn9/moz.build
+@@ -6,7 +6,5 @@ JAR_MANIFESTS += ["jar.mn"]
+ 
+ BROWSER_CHROME_MANIFESTS += ["tests/browser/browser.toml"]
+ 
+-FINAL_TARGET_FILES.defaults.pref += ['icn9.js']
+-
+ with Files("**"):
+     BUG_COMPONENT = ("WebExtensions", "General")
+diff --git a/dom/base/Navigator.cpp b/dom/base/Navigator.cpp
+index 4cfe78003221..76de43de73fb 100644
+--- a/dom/base/Navigator.cpp
++++ b/dom/base/Navigator.cpp
+@@ -297,7 +297,7 @@ void Navigator::GetAppCodeName(nsAString& aAppCodeName, ErrorResult& aRv) {
+ 
+   if(StaticPrefs::privacy_randomizeFingerprinting()){
+     nsAutoString override;
+-    rv = mozilla::Preferences::GetString("gpm.navigator.appCodeName", override);
++    rv = mozilla::Preferences::GetString("cmc.navigator.appCodeName", override);
+     if (NS_SUCCEEDED(rv)) {
+       aAppCodeName = override;
+       return;
+@@ -336,7 +336,7 @@ void Navigator::GetAppVersion(nsAString& aAppVersion, CallerType aCallerType,
+ void Navigator::GetAppName(nsAString& aAppName) const {
+   if(StaticPrefs::privacy_randomizeFingerprinting()){
+     nsAutoString override;
+-    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.appName", override);
++    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.appName", override);
+     if (NS_SUCCEEDED(rv)) {
+       aAppName = override;
+       return;
+@@ -467,7 +467,7 @@ void Navigator::GetOscpu(nsAString& aOSCPU, CallerType aCallerType,
+                          ErrorResult& aRv) const {
+   nsAutoString override;
+   if(StaticPrefs::privacy_randomizeFingerprinting()){
+-    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.oscpu", override);
++    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.oscpu", override);
+     if (NS_SUCCEEDED(rv)) {
+       aOSCPU = override;
+       return;
+@@ -512,7 +512,7 @@ void Navigator::GetOscpu(nsAString& aOSCPU, CallerType aCallerType,
+ void Navigator::GetVendor(nsAString& aVendor) {
+   if(StaticPrefs::privacy_randomizeFingerprinting()){
+     nsAutoString override;
+-    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.vendorSub", override);
++    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.vendorSub", override);
+     if (NS_SUCCEEDED(rv)) {
+       aVendor = override;
+       return;
+@@ -524,7 +524,7 @@ void Navigator::GetVendor(nsAString& aVendor) {
+ void Navigator::GetVendorSub(nsAString& aVendorSub) {
+   if(StaticPrefs::privacy_randomizeFingerprinting()){
+     nsAutoString override;
+-    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.vendorSub", override);
++    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.vendorSub", override);
+     if (NS_SUCCEEDED(rv)) {
+       aVendorSub = override;
+       return;
+@@ -536,7 +536,7 @@ void Navigator::GetVendorSub(nsAString& aVendorSub) {
+ void Navigator::GetProduct(nsAString& aProduct) {
+   if(StaticPrefs::privacy_randomizeFingerprinting()){
+     nsAutoString override;
+-    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.product", override);
++    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.product", override);
+     if (NS_SUCCEEDED(rv)) {
+       aProduct = override;
+       return;
+@@ -549,7 +549,7 @@ void Navigator::GetProductSub(nsAString& aProductSub) {
+   // Legacy build date hardcoded for backward compatibility (bug 776376)
+   if(StaticPrefs::privacy_randomizeFingerprinting()){
+     nsAutoString override;
+-    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.productSub", override);
++    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.productSub", override);
+     if (NS_SUCCEEDED(rv)) {
+       aProductSub = override;
+       return;
+@@ -606,7 +606,7 @@ StorageManager* Navigator::Storage() {
+ 
+ bool Navigator::CookieEnabled() {
+   if(StaticPrefs::privacy_randomizeFingerprinting()){
+-    return Preferences::GetBool("gpm.navigator.cookieEnabled", true);
++    return Preferences::GetBool("cmc.navigator.cookieEnabled", true);
+   }
+   // Check whether an exception overrides the global cookie behavior
+   // Note that the code for getting the URI here matches that in
+@@ -669,7 +669,7 @@ void Navigator::GetBuildID(nsAString& aBuildID, CallerType aCallerType,
+                            ErrorResult& aRv) const {
+   if(StaticPrefs::privacy_randomizeFingerprinting()){
+     nsAutoString override;
+-    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.buildID", override);
++    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.buildID", override);
+     if (NS_SUCCEEDED(rv)) {
+       aBuildID = override;
+       return;
+@@ -759,7 +759,7 @@ bool Navigator::GlobalPrivacyControl() {
+ 
+ uint64_t Navigator::HardwareConcurrency() {
+   if(StaticPrefs::privacy_randomizeFingerprinting()){
+-    return Preferences::GetUint("gpm.navigator.hardwareConcurrency", 1);
++    return Preferences::GetUint("cmc.navigator.hardwareConcurrency", 1);
+   }
+   workerinternals::RuntimeService* rts =
+       workerinternals::RuntimeService::GetOrCreateService();
+@@ -1625,7 +1625,7 @@ bool Navigator::CanShare(const ShareData& aData) {
+   }
+ 
+   if(StaticPrefs::privacy_randomizeFingerprinting()){
+-    return Preferences::GetBool("gpm.navigator.canShare", false);
++    return Preferences::GetBool("cmc.navigator.canShare", false);
+   }
+ 
+   if (!FeaturePolicyUtils::IsFeatureAllowed(mWindow->GetExtantDoc(),
+@@ -2075,7 +2075,7 @@ nsresult Navigator::GetPlatform(nsAString& aPlatform, Document* aCallerDoc,
+   nsAutoString override;
+ 
+   if(aUsePrefOverriddenValue && StaticPrefs::privacy_randomizeFingerprinting()){
+-    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.platform", override);
++    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.platform", override);
+     if (NS_SUCCEEDED(rv)) {
+       aPlatform = override;
+       return NS_OK;
+@@ -2118,7 +2118,7 @@ nsresult Navigator::GetAppVersion(nsAString& aAppVersion, Document* aCallerDoc,
+ 
+   if(StaticPrefs::privacy_randomizeFingerprinting() && aUsePrefOverriddenValue){
+     nsAutoString override;
+-    nsresult rv = mozilla::Preferences::GetString("gpm.navigator.appVersion", override);
++    nsresult rv = mozilla::Preferences::GetString("cmc.navigator.appVersion", override);
+     if (NS_SUCCEEDED(rv)) {
+       aAppVersion = override;
+       return NS_OK;
+@@ -2177,7 +2177,7 @@ nsresult Navigator::GetUserAgent(nsPIDOMWindowInner* aWindow,
+ 
+   if(StaticPrefs::privacy_randomizeFingerprinting()){
+     nsAutoString override;
+-    nsresult rv = mozilla::Preferences::GetString("gpm.userAgent", override);
++    nsresult rv = mozilla::Preferences::GetString("cmc.userAgent", override);
+     if (NS_SUCCEEDED(rv)) {
+       aUserAgent = override;
+       return NS_OK;
+diff --git a/modules/libpref/Preferences.cpp b/modules/libpref/Preferences.cpp
+index 65331f8cf5ee..cbdffae42807 100644
+--- a/modules/libpref/Preferences.cpp
++++ b/modules/libpref/Preferences.cpp
+@@ -6233,7 +6233,7 @@ static bool ShouldSanitizePreference(const Pref* const aPref) {
+     return false;
+   }
+ 
+-  if (strncmp(prefName, "gpm.", 4) == 0) {
++  if (strncmp(prefName, "cmc.", 4) == 0) {
+     return false;
+   }
+ 
+@@ -6355,45 +6355,55 @@ void SetPreferenceFromJson(const json& jsonObj, const std::string& prefix);
+ static mozilla::LazyLogModule gPrefsLog("PrefsLog");
+ 
+ void Preferences::ReadJsonAndSetPreferences() {
+-    MOZ_LOG(gPrefsLog, LogLevel::Debug, ("Reading JSON and setting preferences"));
+-    nsCOMPtr<nsIFile> profileDir;
+-    nsresult rv = NS_GetSpecialDirectory(NS_APP_USER_PROFILE_50_DIR, getter_AddRefs(profileDir));
+-    if (NS_FAILED(rv)) {
+-        MOZ_LOG(gPrefsLog, LogLevel::Debug, ("Failed to get profile directory"));
+-        return;
+-    }
+-
+-    profileDir->Append(u"finger.json"_ns);
+-
+-    bool exists;
+-    rv = profileDir->Exists(&exists);
+-    if (NS_FAILED(rv) || !exists) {
+-        MOZ_LOG(gPrefsLog, LogLevel::Debug, ("JSON file does not exist"));
+-        return;
+-    }
+-
+-    nsCOMPtr<nsIInputStream> inputStream;
+-    rv = NS_NewLocalFileInputStream(getter_AddRefs(inputStream), profileDir);
+-    if (NS_FAILED(rv)) {
+-        MOZ_LOG(gPrefsLog, LogLevel::Debug, ("Failed to open JSON file"));
+-        return;
+-    }
+-
+-    nsCString jsonData;
+-    uint64_t available;
+-    rv = inputStream->Available(&available);
+-    if (NS_SUCCEEDED(rv)) {
+-        rv = NS_ReadInputStreamToString(inputStream, jsonData, available);
+-    }
+-    inputStream->Close();
+-
+-    if (NS_FAILED(rv)) {
+-        MOZ_LOG(gPrefsLog, LogLevel::Debug, ("Failed to read JSON data"));
+-        return;
+-    }
++  nsCOMPtr<nsIFile> aFile;
++  nsresult rv =
++      NS_GetSpecialDirectory(NS_APP_PREFS_50_DIR, getter_AddRefs(aFile));
++  if (NS_WARN_IF(NS_FAILED(rv))) {
++    return;
++  }
+ 
+-    json jsonDataParsed = json::parse(jsonData.get());
+-    sPreferences->SetPreferenceFromJson(jsonDataParsed, "");
++  aFile->AppendNative("finger.js"_ns);
++  rv = openPrefFile(aFile, PrefValueKind::User);
++  // return;
++  //   MOZ_LOG(gPrefsLog, LogLevel::Debug, ("Reading JSON and setting preferences"));
++  //   nsCOMPtr<nsIFile> profileDir;
++  //   nsresult rv = NS_GetSpecialDirectory(NS_APP_USER_PROFILE_50_DIR, getter_AddRefs(profileDir));
++  //   if (NS_FAILED(rv)) {
++  //       MOZ_LOG(gPrefsLog, LogLevel::Debug, ("Failed to get profile directory"));
++  //       return;
++  //   }
++
++  //   profileDir->Append(u"finger.json"_ns);
++
++  //   bool exists;
++  //   rv = profileDir->Exists(&exists);
++  //   if (NS_FAILED(rv) || !exists) {
++  //       MOZ_LOG(gPrefsLog, LogLevel::Debug, ("JSON file does not exist"));
++  //       return;
++  //   }
++
++  //   nsCOMPtr<nsIInputStream> inputStream;
++  //   rv = NS_NewLocalFileInputStream(getter_AddRefs(inputStream), profileDir);
++  //   if (NS_FAILED(rv)) {
++  //       MOZ_LOG(gPrefsLog, LogLevel::Debug, ("Failed to open JSON file"));
++  //       return;
++  //   }
++
++  //   nsCString jsonData;
++  //   uint64_t available;
++  //   rv = inputStream->Available(&available);
++  //   if (NS_SUCCEEDED(rv)) {
++  //       rv = NS_ReadInputStreamToString(inputStream, jsonData, available);
++  //   }
++  //   inputStream->Close();
++
++  //   if (NS_FAILED(rv)) {
++  //       MOZ_LOG(gPrefsLog, LogLevel::Debug, ("Failed to read JSON data"));
++  //       return;
++  //   }
++
++  //   json jsonDataParsed = json::parse(jsonData.get());
++  //   sPreferences->SetPreferenceFromJson(jsonDataParsed, "");
+ }
+ 
+ void Preferences::SetPreferenceFromJson(const json& jsonObj, const std::string& prefix) {
+-- 
+2.47.1.windows.1
+

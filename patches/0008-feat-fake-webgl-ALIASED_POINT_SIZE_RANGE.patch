@@ -1,0 +1,125 @@
+From 789a927f6b5d009d9164b8d312b83745ded5a284 Mon Sep 17 00:00:00 2001
+From: RedWind <spkt06@gmail.com>
+Date: Sun, 18 May 2025 20:42:37 +0700
+Subject: [PATCH 08/14] feat: fake webgl ALIASED_POINT_SIZE_RANGE
+
+---
+ dom/canvas/ClientWebGLContext.cpp | 83 ++++++++++++++++++++++++++++++-
+ 1 file changed, 82 insertions(+), 1 deletion(-)
+
+diff --git a/dom/canvas/ClientWebGLContext.cpp b/dom/canvas/ClientWebGLContext.cpp
+index 84d5136097ff..c8041d8d46cb 100644
+--- a/dom/canvas/ClientWebGLContext.cpp
++++ b/dom/canvas/ClientWebGLContext.cpp
+@@ -42,7 +42,8 @@
+ #include "nsUnicharUtils.h"
+ #include "nsError.h"
+ #include "mozilla/Preferences.h"
+-#include "mozilla/StaticPrefs_dom.h"
++#include "mozilla/StaticPrefs_privacy.h"
++
+ 
+ namespace mozilla {
+ 
+@@ -2124,6 +2125,14 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
+     }
+ 
+     case LOCAL_GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS:
++      if(StaticPrefs::privacy_randomizeFingerprinting()){
++        int32_t override;
++        nsresult rv = mozilla::Preferences::GetInt("cmc.webgl.metaData.MAX_COMBINED_TEXTURE_IMAGE_UNITS", &override);
++        if (NS_SUCCEEDED(rv)) {
++          retval.set(JS::NumberValue(override));
++          return;
++        }
++      }
+       retval.set(JS::NumberValue(limits.maxTexUnits));
+       return;
+     case LOCAL_GL_MAX_TEXTURE_SIZE:
+@@ -2179,11 +2188,83 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
+       return;
+ 
+     case LOCAL_GL_ALIASED_POINT_SIZE_RANGE:
++    if (StaticPrefs::privacy_randomizeFingerprinting()) {
++        nsAutoString override;
++        nsresult result = mozilla::Preferences::GetString("cmc.webgl.metaData.ALIASED_POINT_SIZE_RANGE", override);
++        if (NS_SUCCEEDED(result)) {
++          // Convert nsAutoString to a vector of floats
++          std::vector<float> lineWidthRange;
++          nsAString::const_iterator start, end;
++          override.BeginReading(start);
++          override.EndReading(end);
++          while (start != end) {
++            nsAString::const_iterator next = start;
++            if (FindCharInReadable(',', next, end)) {
++              nsAutoString token(Substring(start, next));
++              nsresult errorCode;
++              lineWidthRange.push_back(token.ToFloat(&errorCode));
++              if (NS_FAILED(errorCode)) {
++                // Handle the error, e.g., log it or set a default value
++                lineWidthRange.push_back(0.0f); // Example default value
++              }
++              start = next;
++              ++start; // Skip the comma
++            } else {
++              nsAutoString token(Substring(start, end));
++              nsresult errorCode;
++              lineWidthRange.push_back(token.ToFloat(&errorCode));
++              if (NS_FAILED(errorCode)) {
++                // Handle the error, e.g., log it or set a default value
++                lineWidthRange.push_back(0.0f); // Example default value
++              }
++              break;
++            }
++          }
++          retval.set(Create<dom::Float32Array>(cx, this, Span(lineWidthRange), rv));
++          return;
++        }
++      }
+       retval.set(
+           Create<dom::Float32Array>(cx, this, limits.pointSizeRange, rv));
+       return;
+ 
+     case LOCAL_GL_ALIASED_LINE_WIDTH_RANGE:
++      if (StaticPrefs::privacy_randomizeFingerprinting()) {
++        nsAutoString override;
++        nsresult result = mozilla::Preferences::GetString("cmc.webgl.metaData.ALIASED_LINE_WIDTH_RANGE", override);
++        if (NS_SUCCEEDED(result)) {
++          // Convert nsAutoString to a vector of floats
++          std::vector<float> lineWidthRange;
++          nsAString::const_iterator start, end;
++          override.BeginReading(start);
++          override.EndReading(end);
++          while (start != end) {
++            nsAString::const_iterator next = start;
++            if (FindCharInReadable(',', next, end)) {
++              nsAutoString token(Substring(start, next));
++              nsresult errorCode;
++              lineWidthRange.push_back(token.ToFloat(&errorCode));
++              if (NS_FAILED(errorCode)) {
++                // Handle the error, e.g., log it or set a default value
++                lineWidthRange.push_back(0.0f); // Example default value
++              }
++              start = next;
++              ++start; // Skip the comma
++            } else {
++              nsAutoString token(Substring(start, end));
++              nsresult errorCode;
++              lineWidthRange.push_back(token.ToFloat(&errorCode));
++              if (NS_FAILED(errorCode)) {
++                // Handle the error, e.g., log it or set a default value
++                lineWidthRange.push_back(0.0f); // Example default value
++              }
++              break;
++            }
++          }
++          retval.set(Create<dom::Float32Array>(cx, this, Span(lineWidthRange), rv));
++          return;
++        }
++      }
+       retval.set(
+           Create<dom::Float32Array>(cx, this, limits.lineWidthRange, rv));
+       return;
+-- 
+2.47.1.windows.1
+
