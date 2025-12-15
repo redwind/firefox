@@ -4096,18 +4096,6 @@ int XREMain::XRE_mainInit(bool* aExitFlag) {
 #endif
   }
 
-  // Check for WebSocket URI argument and set environment for the final process
-  const char* websocketUriArg = nullptr;
-  ar = CheckArg("websocket-uri", &websocketUriArg, CheckArgFlag::None);
-  if (ar == ARG_BAD) {
-    Output(true, "Incorrect number of arguments passed to --websocket-uri");
-    return 1;
-  }
-  if (ar == ARG_FOUND && websocketUriArg && *websocketUriArg) {
-    SaveWordToEnv("MOZ_WEBSOCKET_URI", nsDependentCString(websocketUriArg));
-    printf_stderr("WebSocket URI set in nsAppRunner: %s\n", websocketUriArg);
-  }
-
   gKioskMode = CheckArg("kiosk", nullptr, CheckArgFlag::None);
   const char* kioskMonitorNumber = nullptr;
   if (CheckArg("kiosk-monitor", &kioskMonitorNumber, CheckArgFlag::None)) {
@@ -4124,6 +4112,18 @@ int XREMain::XRE_mainInit(bool* aExitFlag) {
 #endif
 
   ArgResult ar;
+
+  // Check for WebSocket URI argument and set environment for the final process
+  const char* websocketUriArg = nullptr;
+  ar = CheckArg("websocket-uri", &websocketUriArg, CheckArgFlag::None);
+  if (ar == ARG_BAD) {
+    Output(true, "Incorrect number of arguments passed to --websocket-uri");
+    return 1;
+  }
+  if (ar == ARG_FOUND && websocketUriArg && *websocketUriArg) {
+    SaveWordToEnv("MOZ_WEBSOCKET_URI", nsDependentCString(websocketUriArg));
+    printf_stderr("WebSocket URI set in nsAppRunner: %s\n", websocketUriArg);
+  }
 
 #ifdef DEBUG
   if (PR_GetEnv("XRE_MAIN_BREAK")) NS_BREAK();
