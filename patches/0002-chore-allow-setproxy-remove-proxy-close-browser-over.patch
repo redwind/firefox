@@ -1,0 +1,758 @@
+From acf180774ae5eab6e74ef715238ec00129c98444 Mon Sep 17 00:00:00 2001
+From: RedWind <spkt06@gmail.com>
+Date: Sun, 5 Oct 2025 15:46:19 +0700
+Subject: [PATCH 2/5] chore: allow setproxy, remove proxy, close browser over
+ websocket
+
+---
+ browser/components/BrowserComponents.manifest |   1 +
+ browser/components/components.conf            |   8 +
+ browser/components/moz.build                  |   1 +
+ .../WebSocketControlService.sys.mjs           | 522 ++++++++++++++++++
+ .../WebSocketControlStartup.sys.mjs           |  95 ++++
+ .../components/websocket-control/moz.build    |  11 +
+ browser/config/mozconfig                      |   1 +
+ toolkit/xre/nsAppRunner.cpp                   |  12 +
+ toolkit/xre/nsWindowsWMain.cpp                |   1 +
+ 9 files changed, 652 insertions(+)
+ create mode 100644 browser/components/websocket-control/WebSocketControlService.sys.mjs
+ create mode 100644 browser/components/websocket-control/WebSocketControlStartup.sys.mjs
+ create mode 100644 browser/components/websocket-control/moz.build
+
+diff --git a/browser/components/BrowserComponents.manifest b/browser/components/BrowserComponents.manifest
+index 034bcf78d1..5688f971f0 100644
+--- a/browser/components/BrowserComponents.manifest
++++ b/browser/components/BrowserComponents.manifest
+@@ -14,3 +14,4 @@ category browser-window-delayed-startup resource:///modules/ContentAnalysis.sys.
+ category browser-window-delayed-startup resource:///modules/HomePage.sys.mjs HomePage.delayedStartup
+ category browser-window-delayed-startup resource:///modules/ReportBrokenSite.sys.mjs ReportBrokenSite.init
+ category browser-window-delayed-startup resource:///modules/SearchUIUtils.sys.mjs SearchUIUtils.init
++
+diff --git a/browser/components/components.conf b/browser/components/components.conf
+index d41b1d2fb8..74d4dbcc55 100644
+--- a/browser/components/components.conf
++++ b/browser/components/components.conf
+@@ -53,6 +53,14 @@ Classes = [
+         'esModule': 'resource:///modules/BrowserGlue.sys.mjs',
+         'constructor': 'ContentPermissionPrompt',
+     },
++    {
++        'cid': '{12345678-1234-1234-1234-123456789abc}',
++        'contract_ids': ['@mozilla.org/websocket-control/startup;1'],
++        'esModule': 'resource:///modules/WebSocketControlStartup.sys.mjs',
++        'constructor': 'WebSocketControlStartup',
++        'categories': {'profile-after-change': 'WebSocketControlStartup'},
++        'processes': ProcessSelector.MAIN_PROCESS_ONLY,
++    },
+ ]
+ 
+ if (buildconfig.substs.get('MOZ_DEBUG') or
+diff --git a/browser/components/moz.build b/browser/components/moz.build
+index 0fbba3346c..516c016130 100644
+--- a/browser/components/moz.build
++++ b/browser/components/moz.build
+@@ -70,6 +70,7 @@ DIRS += [
+     "translations",
+     "uitour",
+     "urlbar",
++    "websocket-control",
+ ]
+ 
+ DIRS += ["build"]
+diff --git a/browser/components/websocket-control/WebSocketControlService.sys.mjs b/browser/components/websocket-control/WebSocketControlService.sys.mjs
+new file mode 100644
+index 0000000000..d29e14474f
+--- /dev/null
++++ b/browser/components/websocket-control/WebSocketControlService.sys.mjs
+@@ -0,0 +1,522 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++const lazy = {};
++
++ChromeUtils.defineESModuleGetters(lazy, {
++  Log: "chrome://remote/content/shared/Log.sys.mjs",
++});
++
++ChromeUtils.defineLazyGetter(lazy, "logger", () => lazy.Log.get());
++
++class WebSocketControlService {
++  #classID = Components.ID("{12345678-1234-1234-1234-123456789abc}");
++  #running = false;
++  #serverUri = "";
++  #websocket = null;
++  #reconnectAttempts = 0;
++  #maxReconnectAttempts = 5;
++  #reconnectDelay = 2000; // 2 seconds
++  #clientId = null;
++  #proxyCredentials = null; // Store proxy credentials
++
++  constructor() {
++    lazy.logger.info("WebSocketControlService: Constructor called");
++  }
++
++  get running() {
++    return this.#running;
++  }
++
++  get serverUri() {
++    return this.#serverUri;
++  }
++
++  startServer(uri) {
++    if (this.#running) {
++      lazy.logger.warn("WebSocketControlService: Already running");
++      return;
++    }
++
++    this.#serverUri = uri;
++    lazy.logger.info(`WebSocketControlService: Starting server with URI: ${uri}`);
++
++    try {
++      this.#websocket = new WebSocket(uri);
++      this.#setupWebSocketHandlers();
++      this.#running = true;
++      this.#reconnectAttempts = 0;
++    } catch (error) {
++      lazy.logger.error(`WebSocketControlService: Failed to start: ${error.message}`);
++      throw error;
++    }
++  }
++
++  stopServer() {
++    if (!this.#running) {
++      return;
++    }
++
++    lazy.logger.info("WebSocketControlService: Stopping server");
++    
++    // Remove webRequest listeners
++    this.#removeWebRequestListeners();
++    
++    if (this.#websocket) {
++      this.#websocket.close();
++      this.#websocket = null;
++    }
++    
++    this.#running = false;
++    this.#serverUri = "";
++    this.#reconnectAttempts = 0;
++    this.#clientId = null;
++    this.#proxyCredentials = null;
++  }
++
++  #setupWebSocketHandlers() {
++    this.#websocket.onopen = (event) => {
++      lazy.logger.info("WebSocketControlService: Connection opened");
++      this.#reconnectAttempts = 0;
++    };
++
++    this.#websocket.onmessage = (event) => {
++      try {
++        const message = JSON.parse(event.data);
++        this.#handleMessage(message);
++      } catch (error) {
++        lazy.logger.error(`WebSocketControlService: Failed to parse message: ${error.message}`);
++        this.#sendMessage({ 
++          action: "error", 
++          message: `Failed to parse message: ${error.message}`,
++          timestamp: Date.now()
++        });
++      }
++    };
++
++    this.#websocket.onclose = (event) => {
++      lazy.logger.info(`WebSocketControlService: Connection closed: ${event.code} - ${event.reason}`);
++      this.#running = false;
++      
++      // Attempt to reconnect if not a normal closure
++      if (event.code !== 1000 && this.#reconnectAttempts < this.#maxReconnectAttempts) {
++        this.#scheduleReconnect();
++      }
++    };
++
++    this.#websocket.onerror = (error) => {
++      lazy.logger.error(`WebSocketControlService: WebSocket error: ${error.message || 'Unknown error'}`);
++      this.#sendMessage({ 
++        action: "error", 
++        message: `WebSocket error: ${error.message || 'Unknown error'}`,
++        timestamp: Date.now()
++      });
++    };
++  }
++
++  #scheduleReconnect() {
++    this.#reconnectAttempts++;
++    const delay = this.#reconnectDelay * Math.pow(2, this.#reconnectAttempts - 1); // Exponential backoff
++    
++    lazy.logger.info(`WebSocketControlService: Scheduling reconnect attempt ${this.#reconnectAttempts} in ${delay}ms`);
++    
++    setTimeout(() => {
++      if (!this.#running && this.#serverUri) {
++        lazy.logger.info(`WebSocketControlService: Attempting reconnect ${this.#reconnectAttempts}`);
++        try {
++          this.#websocket = new WebSocket(this.#serverUri);
++          this.#setupWebSocketHandlers();
++          this.#running = true;
++        } catch (error) {
++          lazy.logger.error(`WebSocketControlService: Reconnect failed: ${error.message}`);
++          if (this.#reconnectAttempts < this.#maxReconnectAttempts) {
++            this.#scheduleReconnect();
++          }
++        }
++      }
++    }, delay);
++  }
++
++  #handleMessage(message) {
++    lazy.logger.info(`WebSocketControlService: Received message: ${JSON.stringify(message)}`);
++
++    switch (message.action) {
++      case "welcome":
++        this.#handleWelcome(message);
++        break;
++      case "setProxy":
++        this.#handleSetProxy(message);
++        break;
++      case "removeProxy":
++        this.#handleRemoveProxy();
++        break;
++      case "getStatus":
++        this.#handleGetStatus();
++        break;
++      case "ping":
++        this.#handlePing();
++        break;
++      case "closeBrowser":
++        this.#handleCloseBrowser();
++        break;
++      case "windowStatusChanged":
++        // Server broadcasts window status changes - we can ignore or log
++        lazy.logger.info(`WebSocketControlService: Window status changed: ${message.status}`);
++        break;
++      default:
++        this.#sendMessage({ 
++          action: "error", 
++          message: `Unknown action: ${message.action}`,
++          timestamp: Date.now()
++        });
++    }
++  }
++
++  #handleWelcome(message) {
++    this.#clientId = message.clientId;
++    lazy.logger.info(`WebSocketControlService: Received welcome, client ID: ${this.#clientId}`);
++    
++    // Send window connected notification
++    this.#sendMessage({
++      action: "windowConnected",
++      clientId: this.#clientId,
++      timestamp: Date.now()
++    });
++  }
++
++  #handleSetProxy(message) {
++    try {
++      const proxyConfig = message.proxyConfig || {};
++      const host = proxyConfig.host || "127.0.0.1";
++      const port = proxyConfig.port || 8080;
++      
++      // Set proxy preferences
++      Services.prefs.setIntPref("network.proxy.type", 1);
++      Services.prefs.setCharPref("network.proxy.http", host);
++      Services.prefs.setIntPref("network.proxy.http_port", port);
++      Services.prefs.setCharPref("network.proxy.ssl", host);
++      Services.prefs.setIntPref("network.proxy.ssl_port", port);
++      Services.prefs.setCharPref("network.proxy.socks", host);
++      Services.prefs.setIntPref("network.proxy.socks_port", port);
++      
++      // Set proxy authentication if credentials provided
++      if (proxyConfig.username && proxyConfig.password) {
++        Services.prefs.setCharPref("network.proxy.http_username", proxyConfig.username);
++        Services.prefs.setCharPref("network.proxy.http_password", proxyConfig.password);
++        Services.prefs.setCharPref("network.proxy.ssl_username", proxyConfig.username);
++        Services.prefs.setCharPref("network.proxy.ssl_password", proxyConfig.password);
++        Services.prefs.setCharPref("network.proxy.socks_username", proxyConfig.username);
++        Services.prefs.setCharPref("network.proxy.socks_password", proxyConfig.password);
++        
++        lazy.logger.info("WebSocketControlService: Proxy authentication credentials set");
++      }
++      
++      // Set no-proxy list if provided
++      if (proxyConfig.noProxy) {
++        Services.prefs.setCharPref("network.proxy.no_proxies_on", proxyConfig.noProxy);
++      }
++
++      // Configure WebRTC to allow direct ICE (so STUN can discover public IP)
++      Services.prefs.setBoolPref("media.peerconnection.enabled", true);
++      Services.prefs.setBoolPref("media.peerconnection.ice.proxy_only", false);
++      Services.prefs.setBoolPref("media.peerconnection.ice.default_address_only", false);
++      Services.prefs.setBoolPref("media.peerconnection.ice.relay_only", false);
++
++      // Make sure we didn’t previously block STUN
++      try {
++        Services.prefs.clearUserPref("media.peerconnection.ice.stun_client_maximum_transmits");
++      } catch (_) {}
++
++      lazy.logger.info("WebSocketControlService: WebRTC configured to use SOCKS proxy");
++
++      // Force reconnection by toggling offline mode
++      // const ioService = Services.io;
++      // ioService.setOffline(true);
++      // ioService.setOffline(false);
++
++      this.#sendMessage({ 
++        action: "proxySet", 
++        success: true,
++        message: `Proxy set to ${host}:${port}${proxyConfig.username ? ' with authentication' : ''} (WebRTC configured)`,
++        proxyConfig: proxyConfig,
++        timestamp: Date.now()
++      });
++    } catch (error) {
++      this.#sendMessage({ 
++        action: "proxySet", 
++        success: false,
++        error: `Failed to set proxy: ${error.message}`,
++        timestamp: Date.now()
++      });
++    }
++  }
++
++  #handleRemoveProxy() {
++    try {
++      Services.prefs.setIntPref("network.proxy.type", 5);
++      Services.prefs.clearUserPref("network.proxy.http");
++      Services.prefs.clearUserPref("network.proxy.http_port");
++      Services.prefs.clearUserPref("network.proxy.ssl");
++      Services.prefs.clearUserPref("network.proxy.ssl_port");
++      Services.prefs.setCharPref("network.proxy.socks", "");
++      Services.prefs.clearUserPref("network.proxy.socks_port");
++      Services.prefs.clearUserPref("network.proxy.no_proxies_on");
++
++      // Clear proxy authentication credentials
++      Services.prefs.clearUserPref("network.proxy.http_username");
++      Services.prefs.clearUserPref("network.proxy.http_password");
++      Services.prefs.clearUserPref("network.proxy.ssl_username");
++      Services.prefs.clearUserPref("network.proxy.ssl_password");
++      Services.prefs.clearUserPref("network.proxy.socks_username");
++      Services.prefs.clearUserPref("network.proxy.socks_password");
++
++      // Reset WebRTC settings
++      try { Services.prefs.clearUserPref("media.peerconnection.ice.proxy_only"); } catch(_) {}
++      try { Services.prefs.clearUserPref("media.peerconnection.ice.default_address_only"); } catch(_) {}
++      try { Services.prefs.clearUserPref("media.peerconnection.ice.relay_only"); } catch(_) {}
++      // Force reconnection
++      // const ioService = Services.io;
++      // ioService.setOffline(true);
++      // ioService.setOffline(false);
++
++      this.#sendMessage({ 
++        action: "proxyRemoved",
++        success: true,
++        message: "Proxy disabled",
++        timestamp: Date.now()
++      });
++    } catch (error) {
++      this.#sendMessage({ 
++        action: "proxyRemoved", 
++        success: false,
++        error: `Failed to remove proxy: ${error.message}`,
++        timestamp: Date.now()
++      });
++    }
++  }
++
++  #setupWebRequestListeners() {
++    // Remove existing listeners first
++    this.#removeWebRequestListeners();
++
++    if (!this.#proxyCredentials || !this.#proxyCredentials.username) {
++      lazy.logger.info("WebSocketControlService: No proxy credentials, skipping auth setup");
++      return;
++    }
++
++    lazy.logger.info("WebSocketControlService: Setting up proxy authentication");
++
++    try {
++      // Use the proxy authentication service
++      const proxyAuthService = Cc["@mozilla.org/network/proxy-auth-info;1"]
++        .getService(Ci.nsIProxyAuthInfo);
++      
++      // Set proxy authentication info
++      proxyAuthService.setProxyAuthInfo(
++        this.#proxyCredentials.host,
++        this.#proxyCredentials.port,
++        this.#proxyCredentials.username,
++        this.#proxyCredentials.password
++      );
++      
++      lazy.logger.info("WebSocketControlService: Proxy authentication info set successfully");
++    } catch (error) {
++      lazy.logger.error(`WebSocketControlService: Failed to set proxy auth: ${error.message}`);
++      
++      // Alternative approach: Set proxy credentials in preferences
++      try {
++        Services.prefs.setCharPref("network.proxy.http_username", this.#proxyCredentials.username);
++        Services.prefs.setCharPref("network.proxy.http_password", this.#proxyCredentials.password);
++        Services.prefs.setCharPref("network.proxy.ssl_username", this.#proxyCredentials.username);
++        Services.prefs.setCharPref("network.proxy.ssl_password", this.#proxyCredentials.password);
++        Services.prefs.setCharPref("network.proxy.socks_username", this.#proxyCredentials.username);
++        Services.prefs.setCharPref("network.proxy.socks_password", this.#proxyCredentials.password);
++        
++        lazy.logger.info("WebSocketControlService: Proxy credentials set in preferences");
++      } catch (prefError) {
++        lazy.logger.error(`WebSocketControlService: Failed to set proxy prefs: ${prefError.message}`);
++      }
++    }
++  }
++
++  #removeWebRequestListeners() {
++    try {
++      // Clear proxy authentication info
++      const proxyAuthService = Cc["@mozilla.org/network/proxy-auth-info;1"]
++        .getService(Ci.nsIProxyAuthInfo);
++      proxyAuthService.clearProxyAuthInfo();
++      
++      // Clear proxy credential preferences
++      Services.prefs.clearUserPref("network.proxy.http_username");
++      Services.prefs.clearUserPref("network.proxy.http_password");
++      Services.prefs.clearUserPref("network.proxy.ssl_username");
++      Services.prefs.clearUserPref("network.proxy.ssl_password");
++      Services.prefs.clearUserPref("network.proxy.socks_username");
++      Services.prefs.clearUserPref("network.proxy.socks_password");
++      
++      lazy.logger.info("WebSocketControlService: Proxy authentication cleared");
++    } catch (error) {
++      lazy.logger.debug(`WebSocketControlService: Error clearing auth: ${error.message}`);
++    }
++  }
++
++  // Observer method for handling HTTP requests
++  observe(subject, topic, data) {
++    if (topic === "http-on-modify-request") {
++      try {
++        const httpChannel = subject.QueryInterface(Ci.nsIHttpChannel);
++        const proxyInfo = httpChannel.proxyInfo;
++        
++        if (proxyInfo && 
++            proxyInfo.host === this.#proxyCredentials.host && 
++            proxyInfo.port === this.#proxyCredentials.port) {
++          
++          // Add proxy authentication header
++          const authString = btoa(`${this.#proxyCredentials.username}:${this.#proxyCredentials.password}`);
++          httpChannel.setRequestHeader("Proxy-Authorization", `Basic ${authString}`, false);
++          
++          lazy.logger.debug("WebSocketControlService: Added proxy auth header");
++        }
++      } catch (error) {
++        lazy.logger.debug(`WebSocketControlService: Error in HTTP observer: ${error.message}`);
++      }
++    }
++  }
++
++  #handleGetStatus() {
++    try {
++      const status = {
++        action: "proxyStatus",
++        status: {
++          running: this.#running,
++          serverUri: this.#serverUri,
++          reconnectAttempts: this.#reconnectAttempts,
++          proxyType: Services.prefs.getIntPref("network.proxy.type", 0),
++          proxyHttp: Services.prefs.getCharPref("network.proxy.http", ""),
++          proxyHttpPort: Services.prefs.getIntPref("network.proxy.http_port", 0),
++          proxySsl: Services.prefs.getCharPref("network.proxy.ssl", ""),
++          proxySslPort: Services.prefs.getIntPref("network.proxy.ssl_port", 0),
++          proxySocks: Services.prefs.getCharPref("network.proxy.socks", ""),
++          proxySocksPort: Services.prefs.getIntPref("network.proxy.socks_port", 0),
++          noProxyList: Services.prefs.getCharPref("network.proxy.no_proxies_on", ""),
++          hasCredentials: !!(this.#proxyCredentials && this.#proxyCredentials.username)
++        },
++        timestamp: Date.now()
++      };
++      
++      this.#sendMessage(status);
++    } catch (error) {
++      this.#sendMessage({ 
++        action: "error", 
++        message: `Failed to get status: ${error.message}`,
++        timestamp: Date.now()
++      });
++    }
++  }
++
++  #handlePing() {
++    this.#sendMessage({ 
++      action: "pong", 
++      timestamp: Date.now()
++    });
++  }
++
++  #handleCloseBrowser() {
++    try {
++      lazy.logger.info("WebSocketControlService: Closing browser");
++      
++      // Send confirmation before closing
++      this.#sendMessage({ 
++        action: "browserClosing", 
++        success: true,
++        message: "Browser is closing",
++        timestamp: Date.now()
++      });
++      
++      // Give a small delay to ensure message is sent
++        try {
++          lazy.logger.info("WebSocketControlService: app-startup quit");
++          // Method 1: Force quit using nsIAppStartup
++          const appService = Cc["@mozilla.org/toolkit/app-startup;1"]
++            .getService(Ci.nsIAppStartup);
++          appService.quit(Ci.nsIAppStartup.eForceQuit);
++
++          // Method 2: If that doesn't work, terminate the process directly
++          try {
++            // Get current process ID and terminate it
++            lazy.logger.info("WebSocketControlService: process kill");
++            const process = Cc["@mozilla.org/process/util;1"]
++              .createInstance(Ci.nsIProcess);
++            
++            // Terminate current process
++            process.kill();
++
++          } catch (e) {
++            lazy.logger.error(`WebSocketControlService: Failed to kill process: ${e.message}`);
++            
++            // Method 3: Try using Services.startup
++            try {
++              lazy.logger.info("WebSocketControlService: Services.startup quit");
++              Services.startup.quit(Ci.nsIAppStartup.eForceQuit);
++            } catch (e2) {
++              lazy.logger.error(`WebSocketControlService: Failed to quit via Services.startup: ${e2.message}`);
++              
++              // Method 4: Last resort - close all windows and force exit
++              try {
++                const windowMediator = Cc["@mozilla.org/appshell/window-mediator;1"]
++                  .getService(Ci.nsIWindowMediator);
++                const enumerator = windowMediator.getEnumerator("navigator:browser");
++                
++                while (enumerator.hasMoreElements()) {
++                  const window = enumerator.getNext();
++                  if (window) {
++                    window.close();
++                  }
++                }
++                
++                // Force exit after closing windows
++                setTimeout(() => {
++                  try {
++                    Services.obs.notifyObservers(null, "quit-application-requested", "websocket-control");
++                  } catch (e3) {
++                    lazy.logger.error(`WebSocketControlService: All methods failed: ${e3.message}`);
++                  }
++                }, 500);
++                
++              } catch (e3) {
++                lazy.logger.error(`WebSocketControlService: Failed to close windows: ${e3.message}`);
++              }
++            }
++          }
++
++        } catch (error) {
++          lazy.logger.error(`WebSocketControlService: Failed to close browser: ${error.message}`);
++        }
++
++    } catch (error) {
++      this.#sendMessage({ 
++        action: "browserClosing", 
++        success: false,
++        error: `Failed to close browser: ${error.message}`,
++        timestamp: Date.now()
++      });
++    }
++  }
++
++  #sendMessage(message) {
++    if (this.#websocket && this.#websocket.readyState === WebSocket.OPEN) {
++      try {
++        this.#websocket.send(JSON.stringify(message));
++        lazy.logger.debug(`WebSocketControlService: Sent message: ${JSON.stringify(message)}`);
++      } catch (error) {
++        lazy.logger.error(`WebSocketControlService: Failed to send message: ${error.message}`);
++      }
++    } else {
++      lazy.logger.warn("WebSocketControlService: Cannot send message - WebSocket not open");
++    }
++  }
++}
++
++// Export the service class
++export { WebSocketControlService };
+\ No newline at end of file
+diff --git a/browser/components/websocket-control/WebSocketControlStartup.sys.mjs b/browser/components/websocket-control/WebSocketControlStartup.sys.mjs
+new file mode 100644
+index 0000000000..fe6d7f4ac9
+--- /dev/null
++++ b/browser/components/websocket-control/WebSocketControlStartup.sys.mjs
+@@ -0,0 +1,95 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++import { WebSocketControlService } from "./WebSocketControlService.sys.mjs";
++
++const lazy = {};
++
++ChromeUtils.defineESModuleGetters(lazy, {
++  Log: "chrome://remote/content/shared/Log.sys.mjs",
++});
++
++ChromeUtils.defineLazyGetter(lazy, "logger", () => lazy.Log.get());
++
++export function WebSocketControlStartup() {
++  this.service = null;
++  this._init();
++}
++
++WebSocketControlStartup.prototype = {
++  _init() {
++    // Wait for browser startup to complete
++    Services.obs.addObserver(this, "browser-delayed-startup-finished");
++    Services.obs.addObserver(this, "xpcom-shutdown");
++  },
++
++  observe(subject, topic, data) {
++    switch (topic) {
++      case "browser-delayed-startup-finished":
++        this._onBrowserStartupFinished();
++        break;
++      case "xpcom-shutdown":
++        this._onShutdown();
++        break;
++    }
++  },
++
++  _getConfiguredUri() {
++    // Prefer environment variable if present
++    let uri = Services.env.get("MOZ_WEBSOCKET_URI");
++    if (uri && uri.length) {
++      return uri;
++    }
++    // Fallback to pref if env not set (allows passing via pref or testing)
++    try {
++      const prefUri = Services.prefs.getCharPref("websocket.control.uri", "");
++      if (prefUri && prefUri.length) {
++        return prefUri;
++      }
++    } catch (_) {}
++    return "";
++  },
++
++  _onBrowserStartupFinished() {
++    lazy.logger.info("WebSocketControlStartup: Browser startup finished");
++
++    // Check for WebSocket URI from environment, then pref fallback
++    const websocketUri = this._getConfiguredUri();
++    if (websocketUri) {
++      lazy.logger.info(
++        `WebSocketControlStartup: Using WebSocket URI: ${websocketUri}`
++      );
++
++      try {
++        this.service = new WebSocketControlService();
++        this.service.startServer(websocketUri);
++        lazy.logger.info(
++          "WebSocketControlStartup: WebSocket control service started successfully"
++        );
++      } catch (error) {
++        lazy.logger.error(
++          `WebSocketControlStartup: Failed to start service: ${error.message}`
++        );
++      }
++    } else {
++      lazy.logger.info("WebSocketControlStartup: No WebSocket URI provided");
++    }
++  },
++
++  _onShutdown() {
++    lazy.logger.info("WebSocketControlStartup: Shutting down");
++
++    if (this.service) {
++      this.service.stopServer();
++      this.service = null;
++    }
++
++    try {
++      Services.obs.removeObserver(this, "browser-delayed-startup-finished");
++      Services.obs.removeObserver(this, "xpcom-shutdown");
++    } catch (error) {
++      // Ignore errors during shutdown
++    }
++  },
++}; 
+\ No newline at end of file
+diff --git a/browser/components/websocket-control/moz.build b/browser/components/websocket-control/moz.build
+new file mode 100644
+index 0000000000..0e41931b74
+--- /dev/null
++++ b/browser/components/websocket-control/moz.build
+@@ -0,0 +1,11 @@
++# -*- Mode: python; indent-tabs-mode: nil; tab-width: 2 -*-
++# vim: set ts=2 et sw=2 tw=80:
++
++EXTRA_JS_MODULES += [
++    'WebSocketControlService.sys.mjs',
++    'WebSocketControlStartup.sys.mjs',
++]
++
++EXTRA_PP_JS_MODULES += [
++   
++]
+\ No newline at end of file
+diff --git a/browser/config/mozconfig b/browser/config/mozconfig
+index 536707a081..cbc91e4056 100644
+--- a/browser/config/mozconfig
++++ b/browser/config/mozconfig
+@@ -7,3 +7,4 @@
+ # to the top of your mozconfig file.
+ 
+ ac_add_options --enable-project=browser
++ac_add_options --enable-debug
+\ No newline at end of file
+diff --git a/toolkit/xre/nsAppRunner.cpp b/toolkit/xre/nsAppRunner.cpp
+index 46651bb0b5..3b4b998b93 100644
+--- a/toolkit/xre/nsAppRunner.cpp
++++ b/toolkit/xre/nsAppRunner.cpp
+@@ -4084,6 +4084,18 @@ int XREMain::XRE_mainInit(bool* aExitFlag) {
+     }
+   }
+ 
++  // Check for WebSocket URI argument and set environment for the final process
++  const char* websocketUriArg = nullptr;
++  ar = CheckArg("websocket-uri", &websocketUriArg, CheckArgFlag::None);
++  if (ar == ARG_BAD) {
++    Output(true, "Incorrect number of arguments passed to --websocket-uri");
++    return 1;
++  }
++  if (ar == ARG_FOUND && websocketUriArg && *websocketUriArg) {
++    SaveWordToEnv("MOZ_WEBSOCKET_URI", nsDependentCString(websocketUriArg));
++    printf_stderr("WebSocket URI set in nsAppRunner: %s\n", websocketUriArg);
++  }
++
+   // Check sanity and correctness of app data.
+ 
+   if (!mAppData->name) {
+diff --git a/toolkit/xre/nsWindowsWMain.cpp b/toolkit/xre/nsWindowsWMain.cpp
+index a8315d6dec..cf953376c0 100644
+--- a/toolkit/xre/nsWindowsWMain.cpp
++++ b/toolkit/xre/nsWindowsWMain.cpp
+@@ -19,6 +19,7 @@
+ 
+ #include <io.h>
+ #include <windows.h>
++#include "prenv.h"
+ 
+ #ifdef __MINGW32__
+ 
+-- 
+2.47.1.windows.1
+

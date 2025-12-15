@@ -1,0 +1,5008 @@
+From 326748ea512480cdabeb838db8155d8580db3825 Mon Sep 17 00:00:00 2001
+From: RedWind <spkt06@gmail.com>
+Date: Wed, 1 Oct 2025 15:21:52 +0700
+Subject: [PATCH 1/5] chore: config ignore webrtc
+
+---
+ .../proxy-switcher/extension/background.js    | 3178 +++++++++--------
+ .../extension/background.js.backup            | 1672 +++++++++
+ .../proxy-switcher/extension/content.js       |   85 +
+ .../proxy-switcher/extension/manifest.json    |    1 +
+ .../extension/webrtc_comment.txt              |  Bin 0 -> 174 bytes
+ 5 files changed, 3448 insertions(+), 1488 deletions(-)
+ create mode 100644 browser/extensions/proxy-switcher/extension/background.js.backup
+ create mode 100644 browser/extensions/proxy-switcher/extension/webrtc_comment.txt
+
+diff --git a/browser/extensions/proxy-switcher/extension/background.js b/browser/extensions/proxy-switcher/extension/background.js
+index 226d198f1b..8392b585f5 100644
+--- a/browser/extensions/proxy-switcher/extension/background.js
++++ b/browser/extensions/proxy-switcher/extension/background.js
+@@ -1,1488 +1,1690 @@
+-// Background script for Proxy Switcher extension
+-
+-// Debug logging utility
+-const DEBUG = true; // Set to false to disable debug logging
+-function debugLog(message, data = null) {
+-  if (DEBUG) {
+-    const timestamp = new Date().toISOString();
+-    const logMessage = `[Proxy Switcher Background] ${timestamp}: ${message}`;
+-    if (data) {
+-      console.log(logMessage, data);
+-    } else {
+-      console.log(logMessage);
+-    }
+-  }
+-}
+-
+-// Initialize extension
+-debugLog('Background script initialized');
+-
+-// Listen for extension installation/update events
+-browser.runtime.onInstalled.addListener(async (details) => {
+-  debugLog('Extension installed/updated', { 
+-    reason: details.reason, 
+-    previousVersion: details.previousVersion 
+-  });
+-
+-  if (details.reason === 'install') {
+-    debugLog('Extension newly installed - initializing WebSocket client');
+-    // For new installations, connect to default server
+-    debugLog('Extension newly installed - connecting to default WebSocket server');
+-    setTimeout(async () => {
+-      try {
+-        await connectToWebSocketServer(wsServerUrl);
+-      } catch (error) {
+-        debugLog('Failed to connect to default WebSocket server after installation', { error: error.message });
+-      }
+-    }, 1000);
+-  } else if (details.reason === 'update') {
+-    debugLog('Extension updated - checking for existing WebSocket connection');
+-    // For updates, check if we should restore the WebSocket connection
+-    try {
+-      const stored = await browser.storage.local.get(['wsConnectionStatus']);
+-      if (stored.wsConnectionStatus && stored.wsConnectionStatus.serverUrl) {
+-        debugLog('Attempting to restore WebSocket connection after update', { 
+-          serverUrl: stored.wsConnectionStatus.serverUrl 
+-        });
+-        
+-        // Wait a moment for the extension to fully initialize
+-        setTimeout(async () => {
+-          try {
+-            await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
+-          } catch (error) {
+-            debugLog('Failed to restore WebSocket connection after update', { error: error.message });
+-          }
+-        }, 1000);
+-      } else {
+-        // No stored connection - connect to default server
+-        debugLog('No stored connection found after update, connecting to default server');
+-        setTimeout(async () => {
+-          try {
+-            await connectToWebSocketServer(wsServerUrl);
+-          } catch (error) {
+-            debugLog('Failed to connect to default WebSocket server after update', { error: error.message });
+-          }
+-        }, 1000);
+-      }
+-    } catch (error) {
+-      debugLog('Error checking for WebSocket connection after update', { error: error.message });
+-    }
+-  }
+-});
+-
+-// Listen for browser startup events
+-browser.runtime.onStartup.addListener(async () => {
+-  debugLog('Browser startup detected - checking for WebSocket connection');
+-  
+-  try {
+-    const stored = await browser.storage.local.get(['wsConnectionStatus']);
+-    if (stored.wsConnectionStatus && stored.wsConnectionStatus.serverUrl) {
+-      debugLog('Attempting to restore WebSocket connection on browser startup', { 
+-        serverUrl: stored.wsConnectionStatus.serverUrl 
+-      });
+-      
+-      // Wait a moment for the browser to fully initialize
+-      setTimeout(async () => {
+-        try {
+-          await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
+-        } catch (error) {
+-          debugLog('Failed to restore WebSocket connection on browser startup', { error: error.message });
+-        }
+-      }, 2000); // Give browser more time to initialize
+-    } else {
+-      // No stored connection - connect to default server
+-      debugLog('No stored WebSocket connection found, connecting to default server on browser startup', { 
+-        defaultServer: wsServerUrl 
+-      });
+-      
+-      // Wait a moment for the browser to fully initialize
+-      setTimeout(async () => {
+-        try {
+-          await connectToWebSocketServer(wsServerUrl);
+-        } catch (error) {
+-          debugLog('Failed to connect to default WebSocket server on browser startup', { error: error.message });
+-        }
+-      }, 2000); // Give browser more time to initialize
+-    }
+-  } catch (error) {
+-    debugLog('Error checking for WebSocket connection on browser startup', { error: error.message });
+-  }
+-});
+-
+-// Listen for window creation events to auto-start WebSocket client
+-browser.windows.onCreated.addListener(async (window) => {
+-  debugLog('New browser window created', { windowId: window.id });
+-  
+-  // Auto-start WebSocket client for new windows
+-  try {
+-    // Check if we have a stored WebSocket server URL
+-    const stored = await browser.storage.local.get(['wsConnectionStatus']);
+-    if (stored.wsConnectionStatus && stored.wsConnectionStatus.serverUrl) {
+-      debugLog('Auto-connecting to stored WebSocket server for new window', { 
+-        windowId: window.id, 
+-        serverUrl: stored.wsConnectionStatus.serverUrl 
+-      });
+-      
+-      // Connect to the stored WebSocket server
+-      await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
+-    } else {
+-      // No stored connection - connect to default server
+-      debugLog('No stored WebSocket server URL found, connecting to default server for new window', { 
+-        windowId: window.id,
+-        defaultServer: wsServerUrl 
+-      });
+-      
+-      // Connect to the default WebSocket server
+-      await connectToWebSocketServer(wsServerUrl);
+-    }
+-  } catch (error) {
+-    debugLog('Error auto-connecting WebSocket client for new window', {
+-      windowId: window.id, 
+-      error: error.message 
+-    });
+-  }
+-});
+-
+-// Listen for window focus events to ensure WebSocket connection
+-browser.windows.onFocusChanged.addListener(async (windowId) => {
+-  if (windowId === browser.windows.WINDOW_ID_NONE) {
+-    return; // No window is focused
+-  }
+-  
+-  debugLog('Window focus changed', { windowId });
+-  
+-  // Check if we should auto-connect when a window becomes active
+-  try {
+-    const stored = await browser.storage.local.get(['wsConnectionStatus']);
+-    if (stored.wsConnectionStatus && 
+-        stored.wsConnectionStatus.serverUrl && 
+-        !isConnected) {
+-      debugLog('Auto-connecting to stored WebSocket server on window focus', { 
+-        windowId, 
+-        serverUrl: stored.wsConnectionStatus.serverUrl 
+-      });
+-      
+-      // Connect to the stored WebSocket server
+-      await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
+-    } else if (!isConnected) {
+-      // No stored connection and not connected - connect to default server
+-      debugLog('No stored WebSocket connection found, connecting to default server on window focus', { 
+-        windowId,
+-        defaultServer: wsServerUrl 
+-      });
+-      
+-      // Connect to the default WebSocket server
+-      await connectToWebSocketServer(wsServerUrl);
+-    }
+-  } catch (error) {
+-    debugLog('Error auto-connecting WebSocket client on window focus', { 
+-      windowId, 
+-      error: error.message 
+-    });
+-  }
+-});
+-
+-// Listen for keyboard shortcuts
+-browser.commands.onCommand.addListener(async (command) => {
+-  debugLog('Keyboard command received', { command, timestamp: Date.now() });
+-  
+-  if (command === "open-proxy-dialog") {
+-    debugLog('Opening proxy dialog via keyboard command');
+-    await openProxyDialog();
+-  } else if (command === "disable-proxy") {
+-    debugLog('Disabling proxy via keyboard command');
+-    await disableProxy();
+-  } else if (command === "start-websocket-server") {
+-    debugLog('Connecting to WebSocket server via keyboard command');
+-    await connectToWebSocketServer('ws://localhost:8081');
+-  } else if (command === "stop-websocket-server") {
+-    debugLog('Disconnecting from WebSocket server via keyboard command');
+-    await disconnectFromWebSocketServer();
+-  } else {
+-    debugLog('Unknown command received', { command });
+-  }
+-});
+-
+-// Listen for messages from content script
+-browser.runtime.onMessage.addListener(async (message, sender, sendResponse) => {
+-  debugLog('Message received from content script', { 
+-    action: message.action, 
+-    sender: sender.tab ? `Tab ${sender.tab.id}` : 'Unknown',
+-    timestamp: Date.now()
+-  });
+-  
+-  if (message.action === 'openProxyDialog') {
+-    debugLog('Opening proxy dialog via content script message');
+-    await openProxyDialog();
+-  } else if (message.action === 'disableProxy') {
+-    debugLog('Disabling proxy via content script message');
+-    await disableProxy();
+-  } else if (message.action === 'applyProxy') {
+-    debugLog('Applying proxy via content script message', {
+-      config: message.config
+-    });
+-    await applyProxy(message.config);
+-  } else {
+-    debugLog('Unknown action received', { action: message.action });
+-  }
+-});
+-
+-// Function to open proxy configuration dialog
+-async function openProxyDialog() {
+-  debugLog('Opening proxy configuration dialog');
+-  
+-  try {
+-    // Get current window ID for window-specific storage
+-    const currentWindow = await browser.windows.getCurrent();
+-    const windowId = currentWindow.id;
+-    const storageKey = `window_${windowId}_proxy`;
+-    
+-    debugLog('Retrieving window-specific proxy settings', { windowId, storageKey });
+-    
+-    // Get current proxy settings from window-specific storage
+-    const stored = await browser.storage.local.get([storageKey]);
+-    const proxySettings = stored[storageKey] || {};
+-    
+-    // Convert to expected format for backward compatibility
+-    const storedSettings = {
+-      proxyHost: proxySettings.host || '',
+-      proxyPort: proxySettings.port || '',
+-      proxyUsername: proxySettings.username || '',
+-      proxyPassword: proxySettings.password || ''
+-    };
+-    
+-    debugLog('Retrieved window-specific settings', { 
+-      windowId,
+-      hasHost: !!storedSettings.proxyHost, 
+-      hasPort: !!storedSettings.proxyPort, 
+-      hasUsername: !!storedSettings.proxyUsername, 
+-      hasPassword: !!storedSettings.proxyPassword 
+-    });
+-    
+-    // Get the active tab to inject the dialog
+-    debugLog('Getting active tab for dialog injection');
+-    const [activeTab] = await browser.tabs.query({ active: true, currentWindow: true });
+-    
+-               if (!activeTab) {
+-             debugLog('No active tab found, cannot show dialog');
+-             showNotification('No active tab found to show proxy dialog!', 'error');
+-             return;
+-           }
+-
+-           // Check if this is a restricted page where content scripts can't run
+-           if (activeTab.url && (activeTab.url.startsWith('about:') || activeTab.url.startsWith('chrome:') || activeTab.url.startsWith('moz-extension:'))) {
+-             debugLog('Cannot show dialog on restricted page', { 
+-               tabId: activeTab.id, 
+-               url: activeTab.url 
+-             });
+-             showNotification('Cannot show proxy dialog on this page. Try a regular website.', 'warning');
+-             return;
+-           }
+-
+-           debugLog('Active tab found', { tabId: activeTab.id, url: activeTab.url });
+-    
+-               // Send message to content script to create and show the dialog
+-           debugLog('Sending message to content script to create dialog');
+-           try {
+-             await browser.tabs.sendMessage(activeTab.id, {
+-               action: 'createProxyDialog',
+-               storedSettings: storedSettings
+-             });
+-             debugLog('Dialog creation message sent to content script');
+-           } catch (messageError) {
+-             debugLog('Failed to send message to content script', { 
+-               error: messageError.message, 
+-               tabId: activeTab.id,
+-               tabUrl: activeTab.url 
+-             });
+-             
+-             // Check if this is a content script connection error
+-             if (messageError.message.includes('Receiving end does not exist')) {
+-               // Try to inject the content script first
+-               debugLog('Attempting to inject content script before sending message');
+-               try {
+-                 await browser.tabs.executeScript(activeTab.id, {
+-                   file: 'content.js'
+-                 });
+-                 debugLog('Content script injected successfully');
+-                 
+-                 // Wait a moment for the script to initialize
+-                 await new Promise(resolve => setTimeout(resolve, 100));
+-                 
+-                 // Try sending the message again
+-                 await browser.tabs.sendMessage(activeTab.id, {
+-                   action: 'createProxyDialog',
+-                   storedSettings: storedSettings
+-                 });
+-                 debugLog('Dialog creation message sent after content script injection');
+-               } catch (injectionError) {
+-                 debugLog('Failed to inject content script', { 
+-                   error: injectionError.message 
+-                 });
+-                 
+-                 // Show error to user
+-                 showNotification('Cannot show proxy dialog on this page. Try a regular website.', 'error');
+-                 return;
+-               }
+-             } else {
+-               // Other error - show generic message
+-               showNotification('Failed to open proxy dialog on this page.', 'error');
+-               return;
+-             }
+-           }
+-
+-  } catch (error) {
+-    debugLog('Error opening proxy dialog', { error: error.message, stack: error.stack });
+-    console.error('Error opening proxy dialog:', error);
+-    
+-    // Show error notification
+-    showNotification('Failed to open proxy dialog!', 'error');
+-  }
+-}
+-
+-// Function to create proxy configuration dialog
+-// This function is now handled by the content script
+-async function createProxyDialog(storedSettings) {
+-  debugLog('createProxyDialog called in background script - this should not happen');
+-  throw new Error('createProxyDialog should not be called in background script');
+-}
+-
+-// Function to apply proxy configuration
+-async function applyProxy(config) {
+-  debugLog('Applying proxy configuration', { 
+-    host: config.host, 
+-    port: config.port, 
+-    hasUsername: !!config.username, 
+-    hasPassword: !!config.password 
+-  });
+-  
+-  try {
+-    // Get current window ID for window-specific storage
+-    const currentWindow = await browser.windows.getCurrent();
+-    const windowId = currentWindow.id;
+-    debugLog('Current window ID for proxy storage', { windowId });
+-    
+-    // Save proxy settings to window-specific storage
+-    const storageKey = `window_${windowId}_proxy`;
+-    debugLog('Saving proxy settings to window-specific storage', { storageKey });
+-    
+-    await browser.storage.local.set({
+-      [storageKey]: {
+-        host: config.host,
+-        port: config.port,
+-        username: config.username,
+-        password: config.password,
+-        appliedAt: Date.now()
+-      }
+-    });
+-    debugLog('Proxy settings saved to window-specific storage successfully');
+-
+-    // Configure proxy settings using the proxy API
+-    // Note: Firefox proxy API doesn't support authentication directly
+-    // Authentication is handled by the browser's proxy authentication system
+-    const proxyConfig = {
+-      proxyType: "manual",
+-      http: `${config.host}:${config.port}`,
+-      httpProxyAll: true,
+-      ssl: `${config.host}:${config.port}`,
+-      sslProxyAll: true,
+-      ftp: `${config.host}:${config.port}`,
+-      ftpProxyAll: true,
+-      socks: `${config.host}:${config.port}`,
+-      socksProxyAll: true
+-    };
+-    
+-    // For authenticated proxies, we need to use the proxy.onRequest API
+-    // This allows us to intercept requests and add authentication headers
+-    if (config.username && config.password) {
+-      debugLog('Setting up authenticated proxy with onRequest listener', {
+-        hasUsername: !!config.username,
+-        hasPassword: !!config.password
+-      });
+-
+-      // Remove any existing proxy listeners
+-      if (browser.proxy.onRequest.hasListener(handleProxyRequest)) {
+-        browser.proxy.onRequest.removeListener(handleProxyRequest);
+-      }
+-      if (browser.webRequest.onAuthRequired.hasListener(handleProxyAuthRequired)) {
+-        browser.webRequest.onAuthRequired.removeListener(handleProxyAuthRequired);
+-      }
+-      
+-      // Add proxy request listener for authentication
+-      browser.proxy.onRequest.addListener(handleProxyRequest, {
+-        urls: ['*://*/*']
+-      });
+-      
+-      // Add web request auth listener for proxy authentication challenges
+-      browser.webRequest.onAuthRequired.addListener(handleProxyAuthRequired, {
+-        urls: ['*://*/*']
+-      }, ['blocking']);
+-
+-      // Store credentials for the proxy request handler (window-specific)
+-      const credentialsKey = `window_${windowId}_proxyCredentials`;
+-      await browser.storage.local.set({
+-        [credentialsKey]: {
+-          host: config.host,
+-          port: config.port,
+-          username: config.username,
+-          password: config.password
+-        }
+-      });
+-      
+-      debugLog('Authenticated proxy listeners configured successfully');
+-    } else {
+-      debugLog('No authentication credentials provided, using basic proxy configuration');
+-      
+-      // Remove proxy listener if no authentication is needed
+-      if (browser.proxy.onRequest.hasListener(handleProxyRequest)) {
+-        browser.proxy.onRequest.removeListener(handleProxyRequest);
+-        await browser.storage.local.remove(['proxyCredentials']);
+-      }
+-    }
+-    
+-    debugLog('Proxy configuration object created', { proxyConfig });
+-    
+-    // Apply proxy configuration
+-    debugLog('Setting proxy settings via browser.proxy.settings.set');
+-    let proxyApplied = false;
+-    let lastError = null;
+-    
+-    try {
+-      // Try to set proxy without specifying scope first
+-      await browser.proxy.settings.set({
+-        value: proxyConfig
+-      });
+-      debugLog('Proxy settings applied successfully via browser API (default scope)');
+-      proxyApplied = true;
+-    } catch (proxyError) {
+-      lastError = proxyError;
+-      debugLog('Proxy API error with default scope, trying with regular scope', { 
+-        error: proxyError.message 
+-      });
+-      
+-      try {
+-        // Try with regular scope
+-        await browser.proxy.settings.set({
+-          value: proxyConfig,
+-          scope: 'regular'
+-        });
+-        debugLog('Proxy settings applied successfully via browser API (regular scope)');
+-        proxyApplied = true;
+-      } catch (scopeError) {
+-        lastError = scopeError;
+-        debugLog('Proxy API error with scope specification', { 
+-          error: scopeError.message 
+-        });
+-      }
+-    }
+-    
+-    if (!proxyApplied) {
+-      debugLog('All proxy API attempts failed, but continuing with storage', {
+-        lastError: lastError.message 
+-      });
+-      
+-      // Show a warning notification but don't fail completely
+-      showNotification('Proxy settings saved but Firefox proxy API is restricted. You may need to configure proxy manually in Firefox settings.', 'warning');
+-      
+-      // Don't throw an error - just log the issue and continue
+-      debugLog('Continuing despite proxy API failure - settings saved to storage');
+-    }
+-    
+-    // Show success notification
+-    debugLog('Showing success notification');
+-    showNotification('Proxy configuration applied successfully!', 'success');
+-    
+-               // Send notification to all tabs
+-           debugLog('Sending success notification to all tabs');
+-           const tabs = await browser.tabs.query({});
+-           debugLog('Found tabs to notify', { tabCount: tabs.length });
+-
+-           let successCount = 0;
+-           let errorCount = 0;
+-           let connectionErrorCount = 0;
+-
+-           for (const tab of tabs) {
+-             try {
+-               await browser.tabs.sendMessage(tab.id, {
+-                 action: 'showNotification',
+-                 message: 'Proxy configuration applied successfully!',
+-                 type: 'success'
+-               });
+-               successCount++;
+-             } catch (error) {
+-               if (error.message.includes('Receiving end does not exist')) {
+-                 connectionErrorCount++;
+-                 debugLog(`Content script not available on tab ${tab.id}`, { 
+-                   tabId: tab.id, 
+-                   tabUrl: tab.url 
+-                 });
+-               } else {
+-                 errorCount++;
+-                 debugLog(`Failed to send message to tab ${tab.id}`, { 
+-                   error: error.message, 
+-                   tabId: tab.id, 
+-                   tabUrl: tab.url 
+-                 });
+-               }
+-             }
+-           }
+-    
+-               debugLog('Tab notification results', { successCount, errorCount, connectionErrorCount, totalTabs: tabs.length });
+-    
+-  } catch (error) {
+-    debugLog('Error applying proxy configuration', { 
+-      error: error.message, 
+-      stack: error.stack,
+-      config: config 
+-    });
+-    console.error('Error applying proxy:', error);
+-    
+-    showNotification('Failed to apply proxy configuration!', 'error');
+-    
+-               // Send error notification to all tabs
+-           debugLog('Sending error notification to all tabs');
+-           const tabs = await browser.tabs.query({});
+-
+-           let successCount = 0;
+-           let errorCount = 0;
+-           let connectionErrorCount = 0;
+-
+-           for (const tab of tabs) {
+-             try {
+-               await browser.tabs.sendMessage(tab.id, {
+-                 action: 'showNotification',
+-                 message: 'Failed to apply proxy configuration!',
+-                 type: 'error'
+-               });
+-               successCount++;
+-             } catch (error) {
+-               if (error.message.includes('Receiving end does not exist')) {
+-                 connectionErrorCount++;
+-                 debugLog(`Content script not available on tab ${tab.id}`, { 
+-                   tabId: tab.id, 
+-                   tabUrl: tab.url 
+-                 });
+-               } else {
+-                 errorCount++;
+-                 debugLog(`Failed to send error message to tab ${tab.id}`, { 
+-                   error: error.message, 
+-                   tabId: tab.id 
+-                 });
+-               }
+-             }
+-           }
+-
+-           debugLog('Error notification results', { successCount, errorCount, connectionErrorCount, totalTabs: tabs.length });
+-  }
+-}
+-
+-// Function to disable proxy
+-async function disableProxy() {
+-  debugLog('Disabling proxy configuration');
+-  
+-  try {
+-    // Clear proxy settings
+-    debugLog('Clearing proxy settings via browser.proxy.settings.clear');
+-    try {
+-      // Try to clear proxy without specifying scope first
+-      await browser.proxy.settings.clear();
+-      debugLog('Proxy settings cleared successfully via browser API (default scope)');
+-    } catch (proxyError) {
+-      debugLog('Proxy clear API error, trying with regular scope', { 
+-        error: proxyError.message 
+-      });
+-      
+-      try {
+-        // Try with regular scope
+-        await browser.proxy.settings.clear({
+-          scope: 'regular'
+-        });
+-        debugLog('Proxy settings cleared successfully via browser API (regular scope)');
+-      } catch (scopeError) {
+-        debugLog('Proxy clear API error with scope specification', { 
+-          error: scopeError.message 
+-        });
+-        
+-        // Still continue with storage cleanup
+-        debugLog('Continuing with storage cleanup despite API failure');
+-      }
+-    }
+-    
+-    // Clear stored settings from current window
+-    debugLog('Clearing stored proxy settings from current window');
+-    const currentWindow = await browser.windows.getCurrent();
+-    const windowId = currentWindow.id;
+-    const storageKey = `window_${windowId}_proxy`;
+-    const credentialsKey = `window_${windowId}_proxyCredentials`;
+-    
+-    debugLog('Removing window-specific proxy settings', { windowId, storageKey, credentialsKey });
+-    await browser.storage.local.remove([storageKey, credentialsKey]);
+-    debugLog('Window-specific proxy settings cleared successfully');
+-    
+-    // Remove proxy listeners if they exist
+-    if (browser.proxy.onRequest.hasListener(handleProxyRequest)) {
+-      debugLog('Removing proxy request listener');
+-      browser.proxy.onRequest.removeListener(handleProxyRequest);
+-    }
+-    if (browser.webRequest.onAuthRequired.hasListener(handleProxyAuthRequired)) {
+-      debugLog('Removing proxy auth required listener');
+-      browser.webRequest.onAuthRequired.removeListener(handleProxyAuthRequired);
+-    }
+-
+-    // Show success notification
+-    debugLog('Showing success notification for proxy disable');
+-    showNotification('Proxy configuration disabled successfully!', 'success');
+-    
+-    // Send notification to all tabs
+-    debugLog('Sending success notification to all tabs');
+-    const tabs = await browser.tabs.query({});
+-    debugLog('Found tabs to notify for disable', { tabCount: tabs.length });
+-    
+-        let successCount = 0;
+-    let errorCount = 0;
+-    let connectionErrorCount = 0;
+-
+-    for (const tab of tabs) {
+-      try {
+-        await browser.tabs.sendMessage(tab.id, {
+-          action: 'showNotification',
+-          message: 'Proxy configuration disabled successfully!',
+-          type: 'success'
+-        });
+-        successCount++;
+-      } catch (error) {
+-        if (error.message.includes('Receiving end does not exist')) {
+-          connectionErrorCount++;
+-          debugLog(`Content script not available on tab ${tab.id}`, { 
+-            tabId: tab.id, 
+-            tabUrl: tab.url 
+-          });
+-        } else {
+-          errorCount++;
+-          debugLog(`Failed to send disable message to tab ${tab.id}`, { 
+-            error: error.message, 
+-            tabId: tab.id, 
+-            tabUrl: tab.url 
+-          });
+-        }
+-      }
+-    }
+-
+-    debugLog('Disable notification results', { successCount, errorCount, connectionErrorCount, totalTabs: tabs.length });
+-    
+-  } catch (error) {
+-    debugLog('Error disabling proxy configuration', { 
+-      error: error.message, 
+-      stack: error.stack
+-    });
+-    console.error('Error disabling proxy:', error);
+-    
+-    showNotification('Failed to disable proxy configuration!', 'error');
+-    
+-    // Send error notification to all tabs
+-    debugLog('Sending error notification to all tabs for disable failure');
+-    const tabs = await browser.tabs.query({});
+-    
+-    let successCount = 0;
+-    let errorCount = 0;
+-    
+-    for (const tab of tabs) {
+-      try {
+-        await browser.tabs.sendMessage(tab.id, {
+-          action: 'showNotification',
+-          message: 'Failed to disable proxy configuration!',
+-          type: 'error'
+-        });
+-        successCount++;
+-      } catch (error) {
+-        errorCount++;
+-        debugLog(`Failed to send disable error message to tab ${tab.id}`, { 
+-          error: error.message, 
+-          tabId: tab.id 
+-        });
+-      }
+-    }
+-    
+-    debugLog('Disable error notification results', { successCount, errorCount, totalTabs: tabs.length });
+-  }
+-}
+-
+-// Function to handle proxy requests for authentication
+-async function handleProxyRequest(requestInfo) {
+-  debugLog('Proxy request intercepted', {
+-    url: requestInfo.url, 
+-    type: requestInfo.type 
+-  });
+-  
+-  try {
+-    // Get current window ID to find window-specific proxy settings
+-    const currentWindow = await browser.windows.getCurrent();
+-    const windowId = currentWindow.id;
+-    const storageKey = `window_${windowId}_proxy`;
+-    
+-    debugLog('Looking for window-specific proxy settings', { windowId, storageKey });
+-    
+-    // Get stored proxy settings for current window
+-    const stored = await browser.storage.local.get([storageKey]);
+-    const proxySettings = stored[storageKey];
+-    
+-    if (proxySettings && proxySettings.host && proxySettings.port) {
+-      debugLog('Using window-specific proxy configuration', {
+-        windowId,
+-        host: proxySettings.host,
+-        port: proxySettings.port,
+-        hasUsername: !!proxySettings.username,
+-        hasPassword: !!proxySettings.password
+-      });
+-
+-      // Return proxy configuration with authentication if credentials exist
+-      const proxyConfig = {
+-        type: "http",
+-        host: proxySettings.host,
+-        port: parseInt(proxySettings.port),
+-        proxyDNS: true
+-      };
+-      
+-      if (proxySettings.username && proxySettings.password) {
+-        proxyConfig.username = proxySettings.username;
+-        proxyConfig.password = proxySettings.password;
+-        debugLog('Adding authentication to proxy request');
+-      }
+-      
+-      return proxyConfig;
+-    } else {
+-      debugLog('No window-specific proxy configuration found, returning direct connection', { windowId });
+-      return { type: "direct" };
+-    }
+-  } catch (error) {
+-    debugLog('Error in proxy request handler', { 
+-      error: error.message, 
+-      url: requestInfo.url 
+-    });
+-    
+-    // Fallback to direct connection
+-    return { type: "direct" };
+-  }
+-}
+-
+-// Function to handle proxy authentication challenges
+-async function handleProxyAuthRequired(authInfo) {
+-  debugLog('Proxy authentication required', { 
+-    url: authInfo.url, 
+-    host: authInfo.host,
+-    port: authInfo.port,
+-    scheme: authInfo.scheme,
+-    realm: authInfo.realm,
+-    isProxy: authInfo.isProxy
+-  });
+-  
+-  try {
+-    // Get current window ID to find window-specific proxy settings
+-    const currentWindow = await browser.windows.getCurrent();
+-    const windowId = currentWindow.id;
+-    const storageKey = `window_${windowId}_proxy`;
+-    
+-    debugLog('Looking for window-specific proxy credentials', { windowId, storageKey });
+-    
+-    // Get stored proxy settings for current window
+-    const stored = await browser.storage.local.get([storageKey]);
+-    const proxySettings = stored[storageKey];
+-    
+-    if (proxySettings && proxySettings.username && proxySettings.password) {
+-      debugLog('Using stored proxy credentials for authentication', {
+-        windowId,
+-        host: proxySettings.host,
+-        port: proxySettings.port,
+-        hasUsername: !!proxySettings.username,
+-        hasPassword: !!proxySettings.password
+-      });
+-      
+-      // Return credentials for the proxy authentication challenge
+-      return {
+-        authCredentials: {
+-          username: proxySettings.username,
+-          password: proxySettings.password
+-        }
+-      };
+-    } else {
+-      debugLog('No stored proxy credentials found for authentication challenge', {
+-        windowId,
+-        reason: 'Missing username or password in stored settings'
+-      });
+-      
+-      // Return null to let the browser handle the authentication (show login prompt)
+-      return null;
+-    }
+-  } catch (error) {
+-    debugLog('Error in proxy authentication handler', { 
+-      error: error.message, 
+-      url: authInfo.url,
+-      stack: error.stack
+-    });
+-    
+-    // Return null to let the browser handle the authentication
+-    return null;
+-  }
+-}
+-
+-// Function to show notification
+-function showNotification(message, type) {
+-  debugLog('Showing notification', { message, type, timestamp: Date.now() });
+-  
+-  const notification = document.createElement('div');
+-  
+-  // Set background color based on notification type
+-  let backgroundColor;
+-  switch (type) {
+-    case 'success':
+-      backgroundColor = '#4caf50';
+-      break;
+-    case 'warning':
+-      backgroundColor = '#ff9800';
+-      break;
+-    case 'error':
+-      backgroundColor = '#f44336';
+-      break;
+-    default:
+-      backgroundColor = '#2196f3';
+-  }
+-  
+-  notification.style.cssText = `
+-    position: fixed;
+-    top: 20px;
+-    right: 20px;
+-    background: ${backgroundColor};
+-    color: white;
+-    padding: 12px 20px;
+-    border-radius: 4px;
+-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+-    z-index: 10001;
+-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+-    font-size: 14px;
+-  `;
+-  notification.textContent = message;
+-  
+-  document.body.appendChild(notification);
+-  debugLog('Notification added to DOM', { message, type });
+-  
+-  // Remove notification after 3 seconds
+-  setTimeout(() => {
+-    if (notification.parentNode) {
+-      notification.remove();
+-      debugLog('Notification removed from DOM', { message, type });
+-    }
+-  }, 3000);
+-}
+-
+-// WebSocket client for each browser window
+-let wsClient = null;
+-let wsServerUrl = 'ws://localhost:8081'; // Default WebSocket server URL
+-let isConnected = false;
+-let reconnectInterval = null;
+-let reconnectAttempts = 0;
+-const MAX_RECONNECT_ATTEMPTS = 10;
+-
+-// Function to connect to external WebSocket server
+-async function connectToWebSocketServer(serverUrl) {
+-  try {
+-    debugLog('Connecting to external WebSocket server', { serverUrl });
+-    
+-    if (wsClient) {
+-      wsClient.close();
+-      wsClient = null;
+-    }
+-    
+-    wsClient = new WebSocket(serverUrl);
+-    wsServerUrl = serverUrl;
+-    
+-    wsClient.onopen = async () => {
+-      debugLog('Connected to external WebSocket server');
+-      isConnected = true;
+-      reconnectAttempts = 0;
+-
+-      // Get current window ID for connection info
+-      const currentWindow = await browser.windows.getCurrent();
+-      const windowId = currentWindow.id;
+-
+-      // Send connection info to server
+-      sendWebSocketMessage({
+-        action: 'windowConnected',
+-        windowInfo: {
+-          id: windowId,
+-          userAgent: navigator.userAgent,
+-          timestamp: Date.now()
+-        }
+-      });
+-      
+-      showNotification('Connected to proxy management server', 'success');
+-      
+-      // Save connection status (global for the extension)
+-      await browser.storage.local.set({
+-        wsConnectionStatus: {
+-          connected: true,
+-          serverUrl: serverUrl,
+-          connectedAt: Date.now(),
+-          lastConnectedWindowId: windowId
+-        }
+-      });
+-    };
+-    
+-    wsClient.onmessage = (event) => {
+-      handleWebSocketMessage(event.data);
+-    };
+-    
+-    wsClient.onclose = async (event) => {
+-      debugLog('Disconnected from WebSocket server', { 
+-        code: event.code, 
+-        reason: event.reason 
+-      });
+-      isConnected = false;
+-      
+-      // Update storage
+-      await browser.storage.local.set({
+-        wsConnectionStatus: {
+-          connected: false,
+-          serverUrl: serverUrl,
+-          disconnectedAt: Date.now(),
+-          reason: event.reason || 'Connection closed'
+-        }
+-      });
+-      
+-      // Attempt to reconnect if not manually closed
+-      if (event.code !== 1000) {
+-        attemptReconnect();
+-      }
+-    };
+-    
+-    wsClient.onerror = (error) => {
+-      debugLog('WebSocket connection error', { error });
+-      showNotification('WebSocket connection error', 'error');
+-    };
+-    
+-  } catch (error) {
+-    debugLog('Error connecting to WebSocket server', { error: error.message });
+-    showNotification('Failed to connect to WebSocket server', 'error');
+-    throw error;
+-  }
+-}
+-
+-// Function to disconnect from WebSocket server
+-async function disconnectFromWebSocketServer() {
+-  try {
+-    debugLog('Disconnecting from WebSocket server');
+-    
+-    if (wsClient) {
+-
+-      // Send disconnect message
+-      if (isConnected) {
+-              // Get current window ID for disconnect info
+-      const currentWindow = await browser.windows.getCurrent();
+-      const windowId = currentWindow.id;
+-      
+-      sendWebSocketMessage({
+-        action: 'windowDisconnected',
+-        windowInfo: {
+-          id: windowId,
+-          timestamp: Date.now()
+-        }
+-      });
+-      
+-      // Update connection status to reflect disconnection
+-      await browser.storage.local.set({
+-        wsConnectionStatus: {
+-          connected: false,
+-          serverUrl: wsServerUrl,
+-          disconnectedAt: Date.now(),
+-          reason: 'Manual disconnect',
+-          lastConnectedWindowId: windowId
+-        }
+-      });
+-      }
+-      
+-      wsClient.close(1000, 'Manual disconnect');
+-      wsClient = null;
+-      isConnected = false;
+-      
+-      // Update storage
+-      await browser.storage.local.set({
+-        wsConnectionStatus: {
+-          connected: false,
+-          serverUrl: wsServerUrl,
+-          disconnectedAt: Date.now(),
+-          reason: 'Manual disconnect'
+-        }
+-      });
+-      
+-      showNotification('Disconnected from proxy management server', 'success');
+-      debugLog('Disconnected from WebSocket server successfully');
+-    }
+-    
+-  } catch (error) {
+-    debugLog('Error disconnecting from WebSocket server', { error: error.message });
+-    showNotification('Failed to disconnect from WebSocket server', 'error');
+-  }
+-}
+-
+-// Function to attempt reconnection
+-async function attemptReconnect() {
+-  if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+-    debugLog('Max reconnection attempts reached');
+-    showNotification('Failed to reconnect to proxy server after multiple attempts', 'error');
+-    return;
+-  }
+-
+-  reconnectAttempts++;
+-  debugLog(`Attempting to reconnect (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`);
+-
+-  try {
+-    if (wsServerUrl) {
+-      await connectToWebSocketServer(wsServerUrl);
+-    }
+-  } catch (error) {
+-    debugLog('Reconnection attempt failed', { error: error.message });
+-    // If connection fails, schedule the next attempt
+-    if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+-      attemptReconnect();
+-    }
+-  }
+-}
+-
+-// Function to handle WebSocket messages from external server
+-async function handleWebSocketMessage(message) {
+-  try {
+-    debugLog('Received WebSocket message from external server', { message });
+-    
+-    const data = typeof message === 'string' ? JSON.parse(message) : message;
+-    
+-    switch (data.action) {
+-      case 'setProxy':
+-        await handleSetProxyCommand(data);
+-        break;
+-        
+-      case 'removeProxy':
+-        await handleRemoveProxyCommand(data);
+-        break;
+-
+-      case 'getStatus':
+-        await handleGetStatusCommand(data);
+-        break;
+-        
+-      case 'ping':
+-        // Respond to ping with pong
+-        sendWebSocketMessage({
+-          action: 'pong',
+-          timestamp: Date.now(),
+-          windowId: 'firefox-window'
+-        });
+-        break;
+-        
+-      default:
+-        debugLog('Unknown WebSocket action', { action: data.action });
+-        sendWebSocketMessage({
+-          action: 'error',
+-          error: 'Unknown action',
+-          originalAction: data.action
+-        });
+-    }
+-    
+-  } catch (error) {
+-    debugLog('Error handling WebSocket message', { 
+-      error: error.message,
+-      message: message 
+-    });
+-    
+-    sendWebSocketMessage({
+-      action: 'error',
+-      error: error.message
+-    });
+-  }
+-}
+-
+-// Handle set proxy command from external server
+-async function handleSetProxyCommand(data) {
+-  try {
+-    const { proxyConfig } = data;
+-    
+-    debugLog('Setting proxy from external server', { proxyConfig });
+-    
+-    // Apply proxy configuration to this browser window
+-    await applyProxy(proxyConfig);
+-    
+-    // Send success response back to server
+-    sendWebSocketMessage({
+-      action: 'proxySet',
+-      success: true,
+-      message: 'Proxy configuration applied successfully',
+-      timestamp: Date.now()
+-    });
+-    
+-  } catch (error) {
+-    debugLog('Error in set proxy command', { error: error.message });
+-
+-    // Send error response back to server
+-    sendWebSocketMessage({
+-      action: 'proxySet',
+-      success: false,
+-      error: error.message,
+-      timestamp: Date.now()
+-    });
+-  }
+-}
+-
+-// Handle remove proxy command from external server
+-async function handleRemoveProxyCommand(data) {
+-  try {
+-    debugLog('Removing proxy from external server');
+-    
+-    // Remove proxy configuration from this browser window
+-    await disableProxy();
+-    
+-    // Send success response back to server
+-    sendWebSocketMessage({
+-      action: 'proxyRemoved',
+-      success: true,
+-      message: 'Proxy configuration removed successfully',
+-      timestamp: Date.now()
+-    });
+-    
+-  } catch (error) {
+-    debugLog('Error in remove proxy command', { error: error.message });
+-    
+-    // Send error response back to server
+-    sendWebSocketMessage({
+-      action: 'proxyRemoved',
+-      success: false,
+-      error: error.message,
+-      timestamp: Date.now()
+-    });
+-  }
+-}
+-
+-// Handle get status command from external server
+-async function handleGetStatusCommand(data) {
+-  try {
+-    debugLog('Getting proxy status for external server');
+-    
+-    // Get current window ID for window-specific storage
+-    const currentWindow = await browser.windows.getCurrent();
+-    const windowId = currentWindow.id;
+-    const storageKey = `window_${windowId}_proxy`;
+-    
+-    debugLog('Getting proxy status for window', { windowId, storageKey });
+-
+-    // Get current proxy status from window-specific storage
+-    const stored = await browser.storage.local.get([storageKey]);
+-    const proxySettings = stored[storageKey];
+-    
+-    // Enhanced logging for debugging storage issues
+-    debugLog('Raw storage data retrieved', { 
+-      storageKey, 
+-      stored, 
+-      hasStoredData: !!stored,
+-      storedKeys: stored ? Object.keys(stored) : [],
+-      proxySettings,
+-      hasProxySettings: !!proxySettings
+-    });
+-    
+-    if (proxySettings) {
+-      debugLog('Proxy settings details', {
+-        host: proxySettings.host,
+-        port: proxySettings.port,
+-        hasUsername: !!proxySettings.username,
+-        hasPassword: !!proxySettings.password,
+-        appliedAt: proxySettings.appliedAt,
+-        appliedAtFormatted: proxySettings.appliedAt ? new Date(proxySettings.appliedAt).toISOString() : 'N/A',
+-        allKeys: Object.keys(proxySettings)
+-      });
+-    } else {
+-      debugLog('No proxy settings found in storage', { 
+-        storageKey, 
+-        windowId,
+-        reason: 'proxySettings is null/undefined or missing host/port'
+-      });
+-    }
+-    
+-    // Also check for credentials storage
+-    const credentialsKey = `window_${windowId}_proxyCredentials`;
+-    const storedCredentials = await browser.storage.local.get([credentialsKey]);
+-    debugLog('Credentials storage check', {
+-      credentialsKey,
+-      storedCredentials,
+-      hasCredentials: !!storedCredentials[credentialsKey]
+-    });
+-    
+-    // Check WebSocket connection status
+-    const wsStatus = await browser.storage.local.get(['wsConnectionStatus']);
+-    debugLog('WebSocket connection status from storage', {
+-      wsStatus,
+-      hasWsStatus: !!wsStatus.wsConnectionStatus,
+-      isConnected: wsStatus.wsConnectionStatus?.connected,
+-      serverUrl: wsStatus.wsConnectionStatus?.serverUrl
+-    });
+-    
+-    const status = {
+-      hasProxy: !!(proxySettings && proxySettings.host && proxySettings.port),
+-      proxyConfig: proxySettings && proxySettings.host ? {
+-        host: proxySettings.host,
+-        port: proxySettings.port,
+-        username: proxySettings.username,
+-        hasPassword: !!proxySettings.password,
+-        appliedAt: proxySettings.appliedAt
+-      } : null,
+-      timestamp: Date.now(),
+-      windowInfo: {
+-        id: windowId,
+-        userAgent: navigator.userAgent
+-      }
+-    };
+-    
+-    debugLog('Final status object being sent', { status });
+-    
+-    // Send status response back to server
+-    sendWebSocketMessage({
+-      action: 'proxyStatus',
+-      success: true,
+-      status: status
+-    });
+-    
+-  } catch (error) {
+-    debugLog('Error in get status command', { error: error.message, stack: error.stack });
+-    
+-    // Send error response back to server
+-    sendWebSocketMessage({
+-      action: 'proxyStatus',
+-      success: false,
+-      error: error.message,
+-      timestamp: Date.now()
+-    });
+-  }
+-}
+-
+-// Function to send WebSocket message to external server
+-function sendWebSocketMessage(message) {
+-  try {
+-    if (wsClient && isConnected) {
+-      const messageStr = JSON.stringify(message);
+-      wsClient.send(messageStr);
+-      debugLog('WebSocket message sent to external server', { message });
+-    } else {
+-      debugLog('Cannot send WebSocket message - not connected', { message });
+-    }
+-  } catch (error) {
+-    debugLog('Error sending WebSocket message', { error: error.message, message });
+-  }
+-}
+-
+-// Function to set proxy for specific window
+-async function setProxyForWindow(windowId, proxyConfig) {
+-  try {
+-    debugLog('Setting proxy for specific window', { windowId, proxyConfig });
+-    
+-    // Get all tabs in the window
+-    const tabs = await browser.tabs.query({ windowId });
+-    
+-    // Store window-specific proxy settings
+-    await browser.storage.local.set({
+-      [`window_${windowId}_proxy`]: proxyConfig
+-    });
+-    
+-    // Apply proxy to all tabs in the window
+-    for (const tab of tabs) {
+-      try {
+-        await browser.tabs.sendMessage(tab.id, {
+-          action: 'setWindowProxy',
+-          proxyConfig: proxyConfig
+-        });
+-      } catch (error) {
+-        debugLog(`Failed to send proxy config to tab ${tab.id}`, { error: error.message });
+-      }
+-    }
+-    
+-    debugLog('Proxy set for window successfully', { windowId });
+-    
+-  } catch (error) {
+-    debugLog('Error setting proxy for window', { windowId, error: error.message });
+-    throw error;
+-  }
+-}
+-
+-// Function to set proxy for all windows
+-async function setProxyForAllWindows(proxyConfig) {
+-  try {
+-    debugLog('Setting proxy for all windows', { proxyConfig });
+-    
+-    const windows = await browser.windows.getAll();
+-    
+-    for (const window of windows) {
+-      await setProxyForWindow(window.id, proxyConfig);
+-    }
+-    
+-    debugLog('Proxy set for all windows successfully');
+-    
+-  } catch (error) {
+-    debugLog('Error setting proxy for all windows', { error: error.message });
+-    throw error;
+-  }
+-}
+-
+-// Function to remove proxy for specific window
+-async function removeProxyForWindow(windowId) {
+-  try {
+-    debugLog('Removing proxy for specific window', { windowId });
+-    
+-    // Remove window-specific proxy settings
+-    await browser.storage.local.remove([`window_${windowId}_proxy`]);
+-    
+-    // Get all tabs in the window
+-    const tabs = await browser.tabs.query({ windowId });
+-    
+-    // Remove proxy from all tabs in the window
+-    for (const tab of tabs) {
+-      try {
+-        await browser.tabs.sendMessage(tab.id, {
+-          action: 'removeWindowProxy'
+-        });
+-      } catch (error) {
+-        debugLog(`Failed to send proxy removal to tab ${tab.id}`, { error: error.message });
+-      }
+-    }
+-    
+-    debugLog('Proxy removed for window successfully', { windowId });
+-    
+-  } catch (error) {
+-    debugLog('Error removing proxy for window', { windowId, error: error.message });
+-    throw error;
+-  }
+-}
+-
+-// Function to remove proxy for all windows
+-async function removeProxyForAllWindows() {
+-  try {
+-    debugLog('Removing proxy for all windows');
+-    
+-    const windows = await browser.windows.getAll();
+-    
+-    for (const window of windows) {
+-      await removeProxyForWindow(window.id);
+-    }
+-    
+-    debugLog('Proxy removed for all windows successfully');
+-    
+-  } catch (error) {
+-    debugLog('Error removing proxy for all windows', { error: error.message });
+-    throw error;
+-  }
+-}
+-
+-// Function to get proxy status for specific window
+-async function getProxyStatusForWindow(windowId) {
+-  try {
+-    const stored = await browser.storage.local.get([`window_${windowId}_proxy`]);
+-    const proxyConfig = stored[`window_${windowId}_proxy`];
+-    
+-    return {
+-      windowId: windowId,
+-      hasProxy: !!proxyConfig,
+-      proxyConfig: proxyConfig
+-    };
+-    
+-  } catch (error) {
+-    debugLog('Error getting proxy status for window', { windowId, error: error.message });
+-    throw error;
+-  }
+-}
+-
+-// Function to get proxy status for all windows
+-async function getProxyStatusForAllWindows() {
+-  try {
+-    const windows = await browser.windows.getAll();
+-    const statuses = [];
+-    
+-    for (const window of windows) {
+-      const status = await getProxyStatusForWindow(window.id);
+-      statuses.push(status);
+-    }
+-    
+-    return statuses;
+-    
+-  } catch (error) {
+-    debugLog('Error getting proxy status for all windows', { error: error.message });
+-    throw error;
+-  }
+-}
+-
+-// Function to send WebSocket response
+-function sendWebSocketResponse(connectionId, response) {
+-  try {
+-    const connection = wsConnections.get(connectionId);
+-    if (connection && connection.readyState === WebSocket.OPEN) {
+-      connection.send(JSON.stringify(response));
+-      debugLog('WebSocket response sent', { connectionId, response });
+-    } else {
+-      debugLog('WebSocket connection not available', { connectionId });
+-    }
+-  } catch (error) {
+-    debugLog('Error sending WebSocket response', { connectionId, error: error.message });
+-  }
+-}
+-
+-// Simulated WebSocket listener (in production, this would be a real WebSocket server)
+-function startWebSocketListener() {
+-  debugLog('Starting WebSocket listener (simulated)');
+-  
+-  // In a real implementation, you'd use a native host or WebSocket API
+-  // For now, we'll simulate the functionality
+-  setInterval(() => {
+-    if (wsServer && wsServer.status === 'running') {
+-      debugLog('WebSocket server heartbeat', { 
+-        uptime: Date.now() - wsServer.startTime,
+-        connections: wsConnections.size
+-      });
+-    }
+-  }, 30000); // Log every 30 seconds
+-}
+-
+-// Initialize extension
+-debugLog('Extension initialization complete');
+-
+-// Auto-connect to WebSocket server on extension startup
+-(async () => {
+-  try {
+-    debugLog('Checking for WebSocket connection on startup');
+-    const stored = await browser.storage.local.get(['wsConnectionStatus']);
+-    
+-    if (stored.wsConnectionStatus && 
+-        stored.wsConnectionStatus.serverUrl && 
+-        stored.wsConnectionStatus.connected) {
+-      debugLog('Auto-reconnecting to stored WebSocket server on extension startup', { 
+-        serverUrl: stored.wsConnectionStatus.serverUrl 
+-      });
+-      
+-      // Attempt to reconnect to the stored WebSocket server
+-      await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
+-    } else if (stored.wsConnectionStatus && 
+-               stored.wsConnectionStatus.serverUrl && 
+-               !stored.wsConnectionStatus.connected) {
+-      debugLog('Found stored WebSocket server URL but connection was disconnected', { 
+-        serverUrl: stored.wsConnectionStatus.serverUrl,
+-        reason: stored.wsConnectionStatus.reason || 'Unknown'
+-      });
+-      
+-      // Attempt to auto-reconnect to stored server
+-      debugLog('Attempting to auto-reconnect to stored WebSocket server');
+-      await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
+-    } else {
+-      // No stored connection - connect to default server
+-      debugLog('No stored WebSocket connection found, connecting to default server', { 
+-        defaultServer: wsServerUrl 
+-      });
+-      
+-      // Connect to the default WebSocket server
+-      await connectToWebSocketServer(wsServerUrl);
+-    }
+-  } catch (error) {
+-    debugLog('Error auto-connecting to WebSocket server on startup', { error: error.message });
+-  }
+-})();
+-
+-console.log('Proxy Switcher extension loaded with debug logging enabled'); 
+\ No newline at end of file
++// Background script for Proxy Switcher extension
++
++// Debug logging utility
++const DEBUG = true; // Set to false to disable debug logging
++function debugLog(message, data = null) {
++  if (DEBUG) {
++    const timestamp = new Date().toISOString();
++    const logMessage = `[Proxy Switcher Background] ${timestamp}: ${message}`;
++    if (data) {
++      console.log(logMessage, data);
++    } else {
++      console.log(logMessage);
++    }
++  }
++}
++
++// Initialize extension
++debugLog('Background script initialized');
++
++// Test storage API availability
++debugLog('Testing storage API availability', {
++  hasStorage: !!browser.storage,
++  hasOnChanged: !!browser.storage?.onChanged,
++  hasLocal: !!browser.storage?.local
++});
++
++// Function to handle PROXY_CONTROL_URI changes from web page
++async function handleProxyControlUriChange(newUri) {
++  try {
++    debugLog('Handling PROXY_CONTROL_URI change from web page', { newUri });
++    
++    if (!newUri) {
++      debugLog('PROXY_CONTROL_URI is empty, disconnecting from WebSocket');
++      await disconnectFromWebSocketServer();
++      return;
++    }
++    
++    // Validate and format URI
++    let wsUrl = newUri;
++    if (!wsUrl.startsWith('ws://') && !wsUrl.startsWith('wss://')) {
++      if (wsUrl.includes(':')) {
++        wsUrl = `ws://${wsUrl}`;
++      } else {
++        wsUrl = `ws://${wsUrl}:8081`; // Default port
++      }
++    }
++    
++    debugLog('Formatted WebSocket URL', { originalUri: newUri, formattedUrl: wsUrl });
++    
++    // Update the global WebSocket server URL
++    wsServerUrl = wsUrl;
++    
++    // Disconnect from current server if connected
++    if (isConnected) {
++      debugLog('Disconnecting from current WebSocket server before connecting to new one');
++      await disconnectFromWebSocketServer();
++    }
++    
++    // Connect to the new WebSocket server
++    debugLog('Connecting to new WebSocket server', { wsUrl });
++    await connectToWebSocketServer(wsUrl);
++    
++    showNotification('Connected to new proxy control server', 'success');
++    
++  } catch (error) {
++    debugLog('Error handling PROXY_CONTROL_URI change', { 
++      error: error.message, 
++      newUri 
++    });
++    showNotification('Failed to connect to new proxy control server', 'error');
++  }
++}
++
++// Listen for messages from content script
++browser.runtime.onMessage.addListener(async (message, sender, sendResponse) => {
++  debugLog('Message received from content script', { 
++    action: message.action, 
++    sender: sender.tab ? `Tab ${sender.tab.id}` : 'Unknown',
++    timestamp: Date.now()
++  });
++  if (message.action === 'proxyControlUriChanged') {
++    debugLog('PROXY_CONTROL_URI changed in web page', { uri: message.uri });
++    await handleProxyControlUriChange(message.uri);
++  } else if (message.action === 'getProxyControlUri') {
++    // This is handled by the content script directly
++    debugLog('Background script received getProxyControlUri request');
++  } else {
++    debugLog('Unknown action received', { action: message.action });
++  }
++});
++
++// Test function to manually trigger storage change detection
++async function testStorageChange() {
++  debugLog('Testing storage change detection');
++  try {
++    // Set a test value
++    await browser.storage.local.set({ testKey: 'testValue' });
++    debugLog('Test storage value set');
++    
++    // Wait a moment
++    await new Promise(resolve => setTimeout(resolve, 100));
++    
++    // Change the value
++    await browser.storage.local.set({ testKey: 'testValue2' });
++    debugLog('Test storage value changed');
++    
++    // Clean up
++    await browser.storage.local.remove(['testKey']);
++    debugLog('Test storage value removed');
++  } catch (error) {
++    debugLog('Error testing storage change', { error: error.message });
++  }
++}
++
++// Run test after a short delay
++setTimeout(testStorageChange, 2000);
++
++// Listen for extension installation/update events
++browser.runtime.onInstalled.addListener(async (details) => {
++  debugLog('+++++Extension installed/updated', {
++    reason: details.reason, 
++    previousVersion: details.previousVersion 
++  });
++
++  //get PROXY_CONTROL_URI from local storage
++  const proxyControlUri = await browser.storage.local.get('PROXY_CONTROL_URI');
++  debugLog('PROXY_CONTROL_URI', { proxyControlUri });
++  if (proxyControlUri) {
++    wsServerUrl = proxyControlUri;
++  }
++
++  if (details.reason === 'install') {
++    debugLog('Extension newly installed - initializing WebSocket client');
++    // For new installations, connect to default server
++    debugLog('Extension newly installed - connecting to default WebSocket server');
++    setTimeout(async () => {
++      try {
++        await connectToWebSocketServer(wsServerUrl);
++      } catch (error) {
++        debugLog('Failed to connect to default WebSocket server after installation', { error: error.message });
++      }
++    }, 1000);
++  } else if (details.reason === 'update') {
++    debugLog('Extension updated - checking for existing WebSocket connection');
++    // For updates, check if we should restore the WebSocket connection
++    try {
++      const stored = await browser.storage.local.get(['wsConnectionStatus']);
++      if (stored.wsConnectionStatus && stored.wsConnectionStatus.serverUrl) {
++        debugLog('Attempting to restore WebSocket connection after update', { 
++          serverUrl: stored.wsConnectionStatus.serverUrl 
++        });
++        
++        // Wait a moment for the extension to fully initialize
++        setTimeout(async () => {
++          try {
++            await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
++          } catch (error) {
++            debugLog('Failed to restore WebSocket connection after update', { error: error.message });
++          }
++        }, 1000);
++      } else {
++        // No stored connection - connect to default server
++        debugLog('No stored connection found after update, connecting to default server');
++        setTimeout(async () => {
++          try {
++            await connectToWebSocketServer(wsServerUrl);
++          } catch (error) {
++            debugLog('Failed to connect to default WebSocket server after update', { error: error.message });
++          }
++        }, 1000);
++      }
++    } catch (error) {
++      debugLog('Error checking for WebSocket connection after update', { error: error.message });
++    }
++  }
++});
++
++// Listen for browser startup events
++browser.runtime.onStartup.addListener(async () => {
++  debugLog('+++++ Browser startup detected - checking for WebSocket connection');
++  
++  try {
++    const stored = await browser.storage.local.get(['wsConnectionStatus']);
++    if (stored.wsConnectionStatus && stored.wsConnectionStatus.serverUrl) {
++      debugLog('Attempting to restore WebSocket connection on browser startup', { 
++        serverUrl: stored.wsConnectionStatus.serverUrl 
++      });
++      
++      // Wait a moment for the browser to fully initialize
++      setTimeout(async () => {
++        try {
++          await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
++        } catch (error) {
++          debugLog('Failed to restore WebSocket connection on browser startup', { error: error.message });
++        }
++      }, 2000); // Give browser more time to initialize
++    } else {
++      // No stored connection - connect to default server
++      //get PROXY_CONTROL_URI from local storage
++      const proxyControlUri = await browser.storage.local.get('PROXY_CONTROL_URI');
++      debugLog('PROXY_CONTROL_URI', { proxyControlUri });
++      if (proxyControlUri) {
++        wsServerUrl = proxyControlUri;
++      }
++      debugLog('No stored WebSocket connection found, connecting to default server on browser startup', {
++        defaultServer: wsServerUrl
++      });
++
++      if (wsServerUrl) {
++        debugLog('Connecting to default WebSocket server on browser startup', { 
++          defaultServer: wsServerUrl
++        });
++
++        // Wait a moment for the browser to fully initialize
++        setTimeout(async () => {
++          try {
++            await connectToWebSocketServer(wsServerUrl);
++          } catch (error) {
++            debugLog('Failed to connect to default WebSocket server on browser startup', { error: error.message });
++          }
++        }, 2000); // Give browser more time to initialize
++      } else {
++        debugLog('No default WebSocket server URL found, connecting to default server on browser startup', { 
++          defaultServer: wsServerUrl
++        });
++      }
++
++    }
++  } catch (error) {
++    debugLog('Error checking for WebSocket connection on browser startup', { error: error.message });
++  }
++});
++
++// Listen for window creation events to auto-start WebSocket client
++browser.windows.onCreated.addListener(async (window) => {
++  debugLog('New browser window created', { windowId: window.id });
++  
++  // Auto-start WebSocket client for new windows
++  try {
++    // Check if we have a stored WebSocket server URL
++    const stored = await browser.storage.local.get(['wsConnectionStatus']);
++    if (stored.wsConnectionStatus && stored.wsConnectionStatus.serverUrl) {
++      debugLog('Auto-connecting to stored WebSocket server for new window', { 
++        windowId: window.id, 
++        serverUrl: stored.wsConnectionStatus.serverUrl 
++      });
++      
++      // Connect to the stored WebSocket server
++      await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
++    } else {
++      // No stored connection - connect to default server
++      debugLog('No stored WebSocket server URL found, connecting to default server for new window', { 
++        windowId: window.id,
++        defaultServer: wsServerUrl
++      });
++      
++      // Connect to the default WebSocket server
++      await connectToWebSocketServer(wsServerUrl);
++    }
++  } catch (error) {
++    debugLog('Error auto-connecting WebSocket client for new window', {
++      windowId: window.id, 
++      error: error.message 
++    });
++  }
++});
++
++// Listen for window focus events to ensure WebSocket connection
++browser.windows.onFocusChanged.addListener(async (windowId) => {
++  if (windowId === browser.windows.WINDOW_ID_NONE) {
++    return; // No window is focused
++  }
++  
++  debugLog('Window focus changed', { windowId });
++  
++  // Check if we should auto-connect when a window becomes active
++  try {
++    const stored = await browser.storage.local.get(['wsConnectionStatus']);
++    if (stored.wsConnectionStatus && 
++        stored.wsConnectionStatus.serverUrl && 
++        !isConnected) {
++      debugLog('Auto-connecting to stored WebSocket server on window focus', { 
++        windowId, 
++        serverUrl: stored.wsConnectionStatus.serverUrl 
++      });
++      
++      // Connect to the stored WebSocket server
++      await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
++    } else if (!isConnected) {
++      // No stored connection and not connected - connect to default server
++      debugLog('No stored WebSocket connection found, connecting to default server on window focus', { 
++        windowId,
++        defaultServer: wsServerUrl
++      });
++      
++      // Connect to the default WebSocket server
++      await connectToWebSocketServer(wsServerUrl);
++    }
++  } catch (error) {
++    debugLog('Error auto-connecting WebSocket client on window focus', { 
++      windowId,
++      error: error.message 
++    });
++  }
++});
++
++// Listen for keyboard shortcuts
++browser.commands.onCommand.addListener(async (command) => {
++  debugLog('Keyboard command received', { command, timestamp: Date.now() });
++  
++  if (command === "open-proxy-dialog") {
++    debugLog('Opening proxy dialog via keyboard command');
++    await openProxyDialog();
++  } else if (command === "disable-proxy") {
++    debugLog('Disabling proxy via keyboard command');
++    await disableProxy();
++  } else if (command === "start-websocket-server") {
++    debugLog('Connecting to WebSocket server via keyboard command');
++    await connectToWebSocketServer('ws://localhost:8081');
++  } else if (command === "stop-websocket-server") {
++    debugLog('Disconnecting from WebSocket server via keyboard command');
++    await disconnectFromWebSocketServer();
++  } else {
++    debugLog('Unknown command received', { command });
++  }
++});
++
++// Function to open proxy configuration dialog
++async function openProxyDialog() {
++  debugLog('Opening proxy configuration dialog');
++  
++  try {
++    // Get current window ID for window-specific storage
++    const currentWindow = await browser.windows.getCurrent();
++    const windowId = currentWindow.id;
++    const storageKey = `window_${windowId}_proxy`;
++    
++    debugLog('Retrieving window-specific proxy settings', { windowId, storageKey });
++    
++    // Get current proxy settings from window-specific storage
++    const stored = await browser.storage.local.get([storageKey]);
++    const proxySettings = stored[storageKey] || {};
++    
++    // Convert to expected format for backward compatibility
++    const storedSettings = {
++      proxyHost: proxySettings.host || '',
++      proxyPort: proxySettings.port || '',
++      proxyUsername: proxySettings.username || '',
++      proxyPassword: proxySettings.password || ''
++    };
++    
++    debugLog('Retrieved window-specific settings', { 
++      windowId,
++      hasHost: !!storedSettings.proxyHost, 
++      hasPort: !!storedSettings.proxyPort, 
++      hasUsername: !!storedSettings.proxyUsername, 
++      hasPassword: !!storedSettings.proxyPassword 
++    });
++    
++    // Get the active tab to inject the dialog
++    debugLog('Getting active tab for dialog injection');
++    const [activeTab] = await browser.tabs.query({ active: true, currentWindow: true });
++    
++               if (!activeTab) {
++             debugLog('No active tab found, cannot show dialog');
++             showNotification('No active tab found to show proxy dialog!', 'error');
++             return;
++           }
++
++           // Check if this is a restricted page where content scripts can't run
++           if (activeTab.url && (activeTab.url.startsWith('about:') || activeTab.url.startsWith('chrome:') || activeTab.url.startsWith('moz-extension:'))) {
++             debugLog('Cannot show dialog on restricted page', { 
++               tabId: activeTab.id, 
++               url: activeTab.url 
++             });
++             showNotification('Cannot show proxy dialog on this page. Try a regular website.', 'warning');
++             return;
++           }
++
++           debugLog('Active tab found', { tabId: activeTab.id, url: activeTab.url });
++    
++               // Send message to content script to create and show the dialog
++           debugLog('Sending message to content script to create dialog');
++           try {
++             await browser.tabs.sendMessage(activeTab.id, {
++               action: 'createProxyDialog',
++               storedSettings: storedSettings
++             });
++             debugLog('Dialog creation message sent to content script');
++           } catch (messageError) {
++             debugLog('Failed to send message to content script', { 
++               error: messageError.message, 
++               tabId: activeTab.id,
++               tabUrl: activeTab.url 
++             });
++             
++             // Check if this is a content script connection error
++             if (messageError.message.includes('Receiving end does not exist')) {
++               // Try to inject the content script first
++               debugLog('Attempting to inject content script before sending message');
++               try {
++                 await browser.tabs.executeScript(activeTab.id, {
++                   file: 'content.js'
++                 });
++                 debugLog('Content script injected successfully');
++                 
++                 // Wait a moment for the script to initialize
++                 await new Promise(resolve => setTimeout(resolve, 100));
++                 
++                 // Try sending the message again
++                 await browser.tabs.sendMessage(activeTab.id, {
++                   action: 'createProxyDialog',
++                   storedSettings: storedSettings
++                 });
++                 debugLog('Dialog creation message sent after content script injection');
++               } catch (injectionError) {
++                 debugLog('Failed to inject content script', { 
++                   error: injectionError.message 
++                 });
++                 
++                 // Show error to user
++                 showNotification('Cannot show proxy dialog on this page. Try a regular website.', 'error');
++                 return;
++               }
++             } else {
++               // Other error - show generic message
++               showNotification('Failed to open proxy dialog on this page.', 'error');
++               return;
++             }
++           }
++
++  } catch (error) {
++    debugLog('Error opening proxy dialog', { error: error.message, stack: error.stack });
++    console.error('Error opening proxy dialog:', error);
++    
++    // Show error notification
++    showNotification('Failed to open proxy dialog!', 'error');
++  }
++}
++
++// Function to create proxy configuration dialog
++// This function is now handled by the content script
++async function createProxyDialog(storedSettings) {
++  debugLog('createProxyDialog called in background script - this should not happen');
++  throw new Error('createProxyDialog should not be called in background script');
++}
++
++// Function to apply proxy configuration
++async function applyProxy(config) {
++  debugLog('Applying proxy configuration', { 
++    host: config.host, 
++    port: config.port, 
++    hasUsername: !!config.username, 
++    hasPassword: !!config.password 
++  });
++  
++  try {
++    // Get current window ID for window-specific storage
++    const currentWindow = await browser.windows.getCurrent();
++    const windowId = currentWindow.id;
++    debugLog('Current window ID for proxy storage', { windowId });
++    
++    // Save proxy settings to window-specific storage
++    const storageKey = `window_${windowId}_proxy`;
++    debugLog('Saving proxy settings to window-specific storage', { storageKey });
++    
++    await browser.storage.local.set({
++      [storageKey]: {
++        host: config.host,
++        port: config.port,
++        username: config.username,
++        password: config.password,
++        appliedAt: Date.now()
++      }
++    });
++    debugLog('Proxy settings saved to window-specific storage successfully');
++
++    // Configure proxy settings using the proxy API
++    // Note: Firefox proxy API doesn't support authentication directly
++    // Authentication is handled by the browser's proxy authentication system
++    const proxyConfig = {
++      proxyType: "manual",
++      http: `${config.host}:${config.port}`,
++      httpProxyAll: true,
++      ssl: `${config.host}:${config.port}`,
++      sslProxyAll: true,
++      ftp: `${config.host}:${config.port}`,
++      ftpProxyAll: true,
++      socks: `${config.host}:${config.port}`,
++      socksProxyAll: true,
++      // Add bypass list to exclude WebRTC-related domains
++      bypassList: [
++        "localhost",
++        "127.0.0.1",
++        "*.local",
++        "*.webrtc.org",
++        "*.google.com",
++        "*.mozilla.org"
++      ]
++    };
++    
++    // For authenticated proxies, we need to use the proxy.onRequest API
++    // This allows us to intercept requests and add authentication headers
++    if (config.username && config.password) {
++      debugLog('Setting up authenticated proxy with onRequest listener', {
++        hasUsername: !!config.username,
++        hasPassword: !!config.password
++      });
++
++      // Remove any existing proxy listeners
++      if (browser.proxy.onRequest.hasListener(handleProxyRequest)) {
++        browser.proxy.onRequest.removeListener(handleProxyRequest);
++      }
++      if (browser.webRequest.onAuthRequired.hasListener(handleProxyAuthRequired)) {
++        browser.webRequest.onAuthRequired.removeListener(handleProxyAuthRequired);
++      }
++      
++      // Add proxy request listener for authentication
++      browser.proxy.onRequest.addListener(handleProxyRequest, {
++        urls: ['*://*/*']
++      });
++      
++      // Add web request auth listener for proxy authentication challenges
++      browser.webRequest.onAuthRequired.addListener(handleProxyAuthRequired, {
++        urls: ['*://*/*']
++      }, ['blocking']);
++
++      // Store credentials for the proxy request handler (window-specific)
++      const credentialsKey = `window_${windowId}_proxyCredentials`;
++      await browser.storage.local.set({
++        [credentialsKey]: {
++          host: config.host,
++          port: config.port,
++          username: config.username,
++          password: config.password
++        }
++      });
++      
++      debugLog('Authenticated proxy listeners configured successfully');
++    } else {
++      debugLog('No authentication credentials provided, using basic proxy configuration');
++      
++      // Remove proxy listener if no authentication is needed
++      if (browser.proxy.onRequest.hasListener(handleProxyRequest)) {
++        browser.proxy.onRequest.removeListener(handleProxyRequest);
++        await browser.storage.local.remove(['proxyCredentials']);
++      }
++    }
++    
++    debugLog('Proxy configuration object created', { proxyConfig });
++    
++    // Apply proxy configuration
++    debugLog('Setting proxy settings via browser.proxy.settings.set');
++    let proxyApplied = false;
++    let lastError = null;
++    
++    try {
++      // Try to set proxy without specifying scope first
++      await browser.proxy.settings.set({
++        value: proxyConfig
++      });
++      debugLog('Proxy settings applied successfully via browser API (default scope)');
++      proxyApplied = true;
++    } catch (proxyError) {
++      lastError = proxyError;
++      debugLog('Proxy API error with default scope, trying with regular scope', { 
++        error: proxyError.message 
++      });
++      
++      try {
++        // Try with regular scope
++        await browser.proxy.settings.set({
++          value: proxyConfig,
++          scope: 'regular'
++        });
++        debugLog('Proxy settings applied successfully via browser API (regular scope)');
++        proxyApplied = true;
++      } catch (scopeError) {
++        lastError = scopeError;
++        debugLog('Proxy API error with scope specification', { 
++          error: scopeError.message 
++        });
++      }
++    }
++    
++    if (!proxyApplied) {
++      debugLog('All proxy API attempts failed, but continuing with storage', {
++        lastError: lastError.message 
++      });
++      
++      // Show a warning notification but don't fail completely
++      showNotification('Proxy settings saved but Firefox proxy API is restricted. You may need to configure proxy manually in Firefox settings.', 'warning');
++      
++      // Don't throw an error - just log the issue and continue
++      debugLog('Continuing despite proxy API failure - settings saved to storage');
++    }
++    
++    // Explicitly enable WebRTC and force it to show real public IP
++    try {
++      debugLog('Enabling WebRTC to show real public IP');
++      if (browser.privacy && browser.privacy.network) {
++        // Enable multiple routes to allow direct connections
++        if (browser.privacy.network.webRTCMultipleRoutesEnabled) {
++          await browser.privacy.network.webRTCMultipleRoutesEnabled.set({ value: true });
++          debugLog('Enabled webRTCMultipleRoutesEnabled');
++        }
++        
++        // Set IP handling to use public interface only (bypass proxy)
++        if (browser.privacy.network.webRTCIPHandlingPolicy) {
++          try {
++            await browser.privacy.network.webRTCIPHandlingPolicy.set({ value: 'default_public_interface_only' });
++            debugLog('Set webRTCIPHandlingPolicy to default_public_interface_only');
++          } catch (e) {
++            // Try alternative policy
++            await browser.privacy.network.webRTCIPHandlingPolicy.set({ value: 'default' });
++            debugLog('Set webRTCIPHandlingPolicy to default (fallback)');
++          }
++        }
++        
++        // Additional WebRTC settings to ensure it works
++        if (browser.privacy.network.webRTCNonProxiedUdpEnabled) {
++          await browser.privacy.network.webRTCNonProxiedUdpEnabled.set({ value: true });
++          debugLog('Enabled webRTCNonProxiedUdpEnabled');
++        }
++      } else {
++        debugLog('browser.privacy.network not available; WebRTC will use default behavior');
++      }
++    } catch (webrtcError) {
++      debugLog('Failed to enable WebRTC', { error: webrtcError.message });
++    }
++    
++    // Show success notification
++    debugLog('Showing success notification');
++    showNotification('Proxy configuration applied successfully!', 'success');
++    
++               // Send notification to all tabs
++           debugLog('Sending success notification to all tabs');
++           const tabs = await browser.tabs.query({});
++           debugLog('Found tabs to notify', { tabCount: tabs.length });
++
++           let successCount = 0;
++           let errorCount = 0;
++           let connectionErrorCount = 0;
++
++           for (const tab of tabs) {
++             try {
++               await browser.tabs.sendMessage(tab.id, {
++                 action: 'showNotification',
++                 message: 'Proxy configuration applied successfully!',
++                 type: 'success'
++               });
++               successCount++;
++             } catch (error) {
++               if (error.message.includes('Receiving end does not exist')) {
++                 connectionErrorCount++;
++                 debugLog(`Content script not available on tab ${tab.id}`, { 
++                   tabId: tab.id, 
++                   tabUrl: tab.url
++                 });
++               } else {
++                 errorCount++;
++                 debugLog(`Failed to send message to tab ${tab.id}`, { 
++                   error: error.message, 
++                   tabId: tab.id, 
++                   tabUrl: tab.url 
++                 });
++               }
++             }
++           }
++    
++               debugLog('Tab notification results', { successCount, errorCount, connectionErrorCount, totalTabs: tabs.length });
++    
++  } catch (error) {
++    debugLog('Error applying proxy configuration', { 
++      error: error.message, 
++      stack: error.stack,
++      config: config 
++    });
++    console.error('Error applying proxy:', error);
++    
++    showNotification('Failed to apply proxy configuration!', 'error');
++    
++               // Send error notification to all tabs
++           debugLog('Sending error notification to all tabs');
++           const tabs = await browser.tabs.query({});
++
++           let successCount = 0;
++           let errorCount = 0;
++           let connectionErrorCount = 0;
++
++           for (const tab of tabs) {
++             try {
++               await browser.tabs.sendMessage(tab.id, {
++                 action: 'showNotification',
++                 message: 'Failed to apply proxy configuration!',
++                 type: 'error'
++               });
++               successCount++;
++             } catch (error) {
++               if (error.message.includes('Receiving end does not exist')) {
++                 connectionErrorCount++;
++                 debugLog(`Content script not available on tab ${tab.id}`, { 
++                   tabId: tab.id, 
++                   tabUrl: tab.url 
++                 });
++               } else {
++                 errorCount++;
++                 debugLog(`Failed to send error message to tab ${tab.id}`, { 
++                   error: error.message, 
++                   tabId: tab.id 
++                 });
++               }
++             }
++           }
++
++           debugLog('Error notification results', { successCount, errorCount, connectionErrorCount, totalTabs: tabs.length });
++  }
++}
++
++// Function to disable proxy
++async function disableProxy() {
++  debugLog('Disabling proxy configuration');
++  
++  try {
++    // Clear proxy settings
++    debugLog('Clearing proxy settings via browser.proxy.settings.clear');
++    try {
++      // Try to clear proxy without specifying scope first
++      await browser.proxy.settings.clear();
++      debugLog('Proxy settings cleared successfully via browser API (default scope)');
++    } catch (proxyError) {
++      debugLog('Proxy clear API error, trying with regular scope', { 
++        error: proxyError.message 
++      });
++      
++      try {
++        // Try with regular scope
++        await browser.proxy.settings.clear({
++          scope: 'regular'
++        });
++        debugLog('Proxy settings cleared successfully via browser API (regular scope)');
++      } catch (scopeError) {
++        debugLog('Proxy clear API error with scope specification', { 
++          error: scopeError.message 
++        });
++        
++        // Still continue with storage cleanup
++        debugLog('Continuing with storage cleanup despite API failure');
++      }
++    }
++    
++    // Clear stored settings from current window
++    debugLog('Clearing stored proxy settings from current window');
++    const currentWindow = await browser.windows.getCurrent();
++    const windowId = currentWindow.id;
++    const storageKey = `window_${windowId}_proxy`;
++    const credentialsKey = `window_${windowId}_proxyCredentials`;
++    
++    debugLog('Removing window-specific proxy settings', { windowId, storageKey, credentialsKey });
++    await browser.storage.local.remove([storageKey, credentialsKey]);
++    debugLog('Window-specific proxy settings cleared successfully');
++    
++    // Remove proxy listeners if they exist
++    if (browser.proxy.onRequest.hasListener(handleProxyRequest)) {
++      debugLog('Removing proxy request listener');
++      browser.proxy.onRequest.removeListener(handleProxyRequest);
++    }
++    if (browser.webRequest.onAuthRequired.hasListener(handleProxyAuthRequired)) {
++      debugLog('Removing proxy auth required listener');
++      browser.webRequest.onAuthRequired.removeListener(handleProxyAuthRequired);
++    }
++
++    // Restore WebRTC to default settings after disabling proxy
++    try {
++      debugLog('Restoring WebRTC to default settings');
++      if (browser.privacy && browser.privacy.network) {
++        if (browser.privacy.network.webRTCMultipleRoutesEnabled) {
++          await browser.privacy.network.webRTCMultipleRoutesEnabled.set({ value: true });
++          debugLog('Restored webRTCMultipleRoutesEnabled to true');
++        }
++        if (browser.privacy.network.webRTCIPHandlingPolicy) {
++          await browser.privacy.network.webRTCIPHandlingPolicy.set({ value: 'default' });
++          debugLog('Restored webRTCIPHandlingPolicy to default');
++        }
++        if (browser.privacy.network.peerConnectionEnabled) {
++          await browser.privacy.network.peerConnectionEnabled.set({ value: true });
++          debugLog('Restored peerConnectionEnabled to true');
++        }
++      } else {
++        debugLog('browser.privacy.network not available; skipping WebRTC restore');
++      }
++    } catch (webrtcRestoreError) {
++      debugLog('Failed to restore WebRTC settings', { error: webrtcRestoreError.message });
++    }
++
++    // Show success notification
++    debugLog('Showing success notification for proxy disable');
++    showNotification('Proxy configuration disabled successfully!', 'success');
++    
++    // Send notification to all tabs
++    debugLog('Sending success notification to all tabs');
++    const tabs = await browser.tabs.query({});
++    debugLog('Found tabs to notify for disable', { tabCount: tabs.length });
++    
++        let successCount = 0;
++    let errorCount = 0;
++    let connectionErrorCount = 0;
++
++    for (const tab of tabs) {
++      try {
++        await browser.tabs.sendMessage(tab.id, {
++          action: 'showNotification',
++          message: 'Proxy configuration disabled successfully!',
++          type: 'success'
++        });
++        successCount++;
++      } catch (error) {
++        if (error.message.includes('Receiving end does not exist')) {
++          connectionErrorCount++;
++          debugLog(`Content script not available on tab ${tab.id}`, { 
++            tabId: tab.id, 
++            tabUrl: tab.url 
++          });
++        } else {
++          errorCount++;
++          debugLog(`Failed to send disable message to tab ${tab.id}`, { 
++            error: error.message, 
++            tabId: tab.id, 
++            tabUrl: tab.url 
++          });
++        }
++      }
++    }
++
++    debugLog('Disable notification results', { successCount, errorCount, connectionErrorCount, totalTabs: tabs.length });
++    
++  } catch (error) {
++    debugLog('Error disabling proxy configuration', { 
++      error: error.message, 
++      stack: error.stack
++    });
++    console.error('Error disabling proxy:', error);
++    
++    showNotification('Failed to disable proxy configuration!', 'error');
++    
++    // Send error notification to all tabs
++    debugLog('Sending error notification to all tabs for disable failure');
++    const tabs = await browser.tabs.query({});
++    
++    let successCount = 0;
++    let errorCount = 0;
++    
++    for (const tab of tabs) {
++      try {
++        await browser.tabs.sendMessage(tab.id, {
++          action: 'showNotification',
++          message: 'Failed to disable proxy configuration!',
++          type: 'error'
++        });
++        successCount++;
++      } catch (error) {
++        errorCount++;
++        debugLog(`Failed to send disable error message to tab ${tab.id}`, { 
++          error: error.message, 
++          tabId: tab.id 
++        });
++      }
++    }
++    
++    debugLog('Disable error notification results', { successCount, errorCount, totalTabs: tabs.length });
++  }
++}
++
++// Function to handle proxy requests for authentication
++async function handleProxyRequest(requestInfo) {
++  debugLog('Proxy request intercepted', {
++    url: requestInfo.url, 
++    type: requestInfo.type 
++  });
++  
++  try {
++    // Get current window ID to find window-specific proxy settings
++    const currentWindow = await browser.windows.getCurrent();
++    const windowId = currentWindow.id;
++    const storageKey = `window_${windowId}_proxy`;
++    
++    debugLog('Looking for window-specific proxy settings', { windowId, storageKey });
++    
++    // Get stored proxy settings for current window
++    const stored = await browser.storage.local.get([storageKey]);
++    const proxySettings = stored[storageKey];
++    
++    if (proxySettings && proxySettings.host && proxySettings.port) {
++      debugLog('Using window-specific proxy configuration', {
++        windowId,
++        host: proxySettings.host,
++        port: proxySettings.port,
++        hasUsername: !!proxySettings.username,
++        hasPassword: !!proxySettings.password
++      });
++
++      // Return proxy configuration with authentication if credentials exist
++      const proxyConfig = {
++        type: "http",
++        host: proxySettings.host,
++        port: parseInt(proxySettings.port),
++        proxyDNS: true
++      };
++      
++      if (proxySettings.username && proxySettings.password) {
++        proxyConfig.username = proxySettings.username;
++        proxyConfig.password = proxySettings.password;
++        debugLog('Adding authentication to proxy request');
++      }
++      
++      return proxyConfig;
++    } else {
++      debugLog('No window-specific proxy configuration found, returning direct connection', { windowId });
++      return { type: "direct" };
++    }
++  } catch (error) {
++    debugLog('Error in proxy request handler', { 
++      error: error.message, 
++      url: requestInfo.url 
++    });
++    
++    // Fallback to direct connection
++    return { type: "direct" };
++  }
++}
++
++// Function to handle proxy authentication challenges
++async function handleProxyAuthRequired(authInfo) {
++  debugLog('Proxy authentication required', { 
++    url: authInfo.url, 
++    host: authInfo.host,
++    port: authInfo.port,
++    scheme: authInfo.scheme,
++    realm: authInfo.realm,
++    isProxy: authInfo.isProxy
++  });
++  
++  try {
++    // Get current window ID to find window-specific proxy settings
++    const currentWindow = await browser.windows.getCurrent();
++    const windowId = currentWindow.id;
++    const storageKey = `window_${windowId}_proxy`;
++    
++    debugLog('Looking for window-specific proxy credentials', { windowId, storageKey });
++    
++    // Get stored proxy settings for current window
++    const stored = await browser.storage.local.get([storageKey]);
++    const proxySettings = stored[storageKey];
++    
++    if (proxySettings && proxySettings.username && proxySettings.password) {
++      debugLog('Using stored proxy credentials for authentication', {
++        windowId,
++        host: proxySettings.host,
++        port: proxySettings.port,
++        hasUsername: !!proxySettings.username,
++        hasPassword: !!proxySettings.password
++      });
++      
++      // Return credentials for the proxy authentication challenge
++      return {
++        authCredentials: {
++          username: proxySettings.username,
++          password: proxySettings.password
++        }
++      };
++    } else {
++      debugLog('No stored proxy credentials found for authentication challenge', {
++        windowId,
++        reason: 'Missing username or password in stored settings'
++      });
++      
++      // Return null to let the browser handle the authentication (show login prompt)
++      return null;
++    }
++  } catch (error) {
++    debugLog('Error in proxy authentication handler', { 
++      error: error.message, 
++      url: authInfo.url,
++      stack: error.stack
++    });
++    
++    // Return null to let the browser handle the authentication
++    return null;
++  }
++}
++
++// Function to show notification
++function showNotification(message, type) {
++  debugLog('Showing notification', { message, type, timestamp: Date.now() });
++  
++  const notification = document.createElement('div');
++  
++  // Set background color based on notification type
++  let backgroundColor;
++  switch (type) {
++    case 'success':
++      backgroundColor = '#4caf50';
++      break;
++    case 'warning':
++      backgroundColor = '#ff9800';
++      break;
++    case 'error':
++      backgroundColor = '#f44336';
++      break;
++    default:
++      backgroundColor = '#2196f3';
++  }
++  
++  notification.style.cssText = `
++    position: fixed;
++    top: 20px;
++    right: 20px;
++    background: ${backgroundColor};
++    color: white;
++    padding: 12px 20px;
++    border-radius: 4px;
++    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
++    z-index: 10001;
++    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
++    font-size: 14px;
++  `;
++  notification.textContent = message;
++  
++  document.body.appendChild(notification);
++  debugLog('Notification added to DOM', { message, type });
++  
++  // Remove notification after 3 seconds
++  setTimeout(() => {
++    if (notification.parentNode) {
++      notification.remove();
++      debugLog('Notification removed from DOM', { message, type });
++    }
++  }, 3000);
++}
++
++// Check what's available in browser.privacy API
++debugLog('browser.privacy API available', {
++  hasPrivacy: !!browser.privacy,
++  privacyKeys: browser.privacy ? Object.keys(browser.privacy) : [],
++  services: browser.privacy?.services ? Object.keys(browser.privacy.services) : [],
++  network: browser.privacy?.network ? Object.keys(browser.privacy.network) : [],
++  websites: browser.privacy?.websites ? Object.keys(browser.privacy.websites) : []
++});
++
++// WebSocket client for each browser window
++let wsClient = null;
++let wsServerUrl = ''; // Default WebSocket server URL
++let isConnected = false;
++let reconnectInterval = null;
++let reconnectAttempts = 0;
++const MAX_RECONNECT_ATTEMPTS = 10;
++
++// Function to connect to external WebSocket server
++async function connectToWebSocketServer(serverUrl) {
++  try {
++    debugLog('Connecting to external WebSocket server', { serverUrl });
++    
++    if (wsClient) {
++      wsClient.close();
++      wsClient = null;
++    }
++    
++    wsClient = new WebSocket(serverUrl);
++    wsServerUrl = serverUrl;
++    
++    wsClient.onopen = async () => {
++      debugLog('Connected to external WebSocket server');
++      isConnected = true;
++      reconnectAttempts = 0;
++
++      // Get current window ID for connection info
++      const currentWindow = await browser.windows.getCurrent();
++      const windowId = currentWindow.id;
++
++      // Send connection info to server
++      sendWebSocketMessage({
++        action: 'windowConnected',
++        windowInfo: {
++          id: windowId,
++          userAgent: navigator.userAgent,
++          timestamp: Date.now()
++        }
++      });
++      
++      showNotification('Connected to proxy management server', 'success');
++      
++      // Save connection status (global for the extension)
++      await browser.storage.local.set({
++        wsConnectionStatus: {
++          connected: true,
++          serverUrl: serverUrl,
++          connectedAt: Date.now(),
++          lastConnectedWindowId: windowId
++        }
++      });
++    };
++    
++    wsClient.onmessage = (event) => {
++      handleWebSocketMessage(event.data);
++    };
++    
++    wsClient.onclose = async (event) => {
++      debugLog('Disconnected from WebSocket server', { 
++        code: event.code, 
++        reason: event.reason 
++      });
++      isConnected = false;
++      
++      // Update storage
++      await browser.storage.local.set({
++        wsConnectionStatus: {
++          connected: false,
++          serverUrl: serverUrl,
++          disconnectedAt: Date.now(),
++          reason: event.reason || 'Connection closed'
++        }
++      });
++      
++      // Attempt to reconnect if not manually closed
++      if (event.code !== 1000) {
++        attemptReconnect();
++      }
++    };
++    
++    wsClient.onerror = (error) => {
++      debugLog('WebSocket connection error', { error });
++      showNotification('WebSocket connection error', 'error');
++    };
++    
++  } catch (error) {
++    debugLog('Error connecting to WebSocket server', { error: error.message });
++    showNotification('Failed to connect to WebSocket server', 'error');
++    throw error;
++  }
++}
++
++// Function to disconnect from WebSocket server
++async function disconnectFromWebSocketServer() {
++  try {
++    debugLog('Disconnecting from WebSocket server');
++    
++    if (wsClient) {
++
++      // Send disconnect message
++      if (isConnected) {
++              // Get current window ID for disconnect info
++      const currentWindow = await browser.windows.getCurrent();
++      const windowId = currentWindow.id;
++      
++      sendWebSocketMessage({
++        action: 'windowDisconnected',
++        windowInfo: {
++          id: windowId,
++          timestamp: Date.now()
++        }
++      });
++      
++      // Update connection status to reflect disconnection
++      await browser.storage.local.set({
++        wsConnectionStatus: {
++          connected: false,
++          serverUrl: wsServerUrl,
++          disconnectedAt: Date.now(),
++          reason: 'Manual disconnect',
++          lastConnectedWindowId: windowId
++        }
++      });
++      }
++      
++      wsClient.close(1000, 'Manual disconnect');
++      wsClient = null;
++      isConnected = false;
++      
++      // Update storage
++      await browser.storage.local.set({
++        wsConnectionStatus: {
++          connected: false,
++          serverUrl: wsServerUrl,
++          disconnectedAt: Date.now(),
++          reason: 'Manual disconnect'
++        }
++      });
++      
++      showNotification('Disconnected from proxy management server', 'success');
++      debugLog('Disconnected from WebSocket server successfully');
++    }
++    
++  } catch (error) {
++    debugLog('Error disconnecting from WebSocket server', { error: error.message });
++    showNotification('Failed to disconnect from WebSocket server', 'error');
++  }
++}
++
++// Function to attempt reconnection
++async function attemptReconnect() {
++  if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
++    debugLog('Max reconnection attempts reached');
++    showNotification('Failed to reconnect to proxy server after multiple attempts', 'error');
++    return;
++  }
++
++  reconnectAttempts++;
++  debugLog(`Attempting to reconnect (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`);
++
++  try {
++    if (wsServerUrl) {
++      await connectToWebSocketServer(wsServerUrl);
++    }
++  } catch (error) {
++    debugLog('Reconnection attempt failed', { error: error.message });
++    // If connection fails, schedule the next attempt
++    if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
++      attemptReconnect();
++    }
++  }
++}
++
++// Function to handle WebSocket messages from external server
++async function handleWebSocketMessage(message) {
++  try {
++    debugLog('Received WebSocket message from external server', { message });
++    
++    const data = typeof message === 'string' ? JSON.parse(message) : message;
++    
++    switch (data.action) {
++      case 'setProxy':
++        await handleSetProxyCommand(data);
++        break;
++        
++      case 'removeProxy':
++        await handleRemoveProxyCommand(data);
++        break;
++
++      case 'getStatus':
++        await handleGetStatusCommand(data);
++        break;
++        
++      case 'ping':
++        // Respond to ping with pong
++        sendWebSocketMessage({
++          action: 'pong',
++          timestamp: Date.now(),
++          windowId: 'firefox-window'
++        });
++        break;
++        
++      default:
++        debugLog('Unknown WebSocket action', { action: data.action });
++        sendWebSocketMessage({
++          action: 'error',
++          error: 'Unknown action',
++          originalAction: data.action
++        });
++    }
++    
++  } catch (error) {
++    debugLog('Error handling WebSocket message', { 
++      error: error.message,
++      message: message 
++    });
++    
++    sendWebSocketMessage({
++      action: 'error',
++      error: error.message
++    });
++  }
++}
++
++// Handle set proxy command from external server
++async function handleSetProxyCommand(data) {
++  try {
++    const { proxyConfig } = data;
++    
++    debugLog('Setting proxy from external server', { proxyConfig });
++    
++    // Apply proxy configuration to this browser window
++    await applyProxy(proxyConfig);
++    
++    // Send success response back to server
++    sendWebSocketMessage({
++      action: 'proxySet',
++      success: true,
++      message: 'Proxy configuration applied successfully',
++      timestamp: Date.now()
++    });
++    
++  } catch (error) {
++    debugLog('Error in set proxy command', { error: error.message });
++
++    // Send error response back to server
++    sendWebSocketMessage({
++      action: 'proxySet',
++      success: false,
++      error: error.message,
++      timestamp: Date.now()
++    });
++  }
++}
++
++// Handle remove proxy command from external server
++async function handleRemoveProxyCommand(data) {
++  try {
++    debugLog('Removing proxy from external server');
++    
++    // Remove proxy configuration from this browser window
++    await disableProxy();
++    
++    // Send success response back to server
++    sendWebSocketMessage({
++      action: 'proxyRemoved',
++      success: true,
++      message: 'Proxy configuration removed successfully',
++      timestamp: Date.now()
++    });
++    
++  } catch (error) {
++    debugLog('Error in remove proxy command', { error: error.message });
++    
++    // Send error response back to server
++    sendWebSocketMessage({
++      action: 'proxyRemoved',
++      success: false,
++      error: error.message,
++      timestamp: Date.now()
++    });
++  }
++}
++
++// Handle get status command from external server
++async function handleGetStatusCommand(data) {
++  try {
++    debugLog('Getting proxy status for external server');
++    
++    // Get current window ID for window-specific storage
++    const currentWindow = await browser.windows.getCurrent();
++    const windowId = currentWindow.id;
++    const storageKey = `window_${windowId}_proxy`;
++    
++    debugLog('Getting proxy status for window', { windowId, storageKey });
++
++    // Get current proxy status from window-specific storage
++    const stored = await browser.storage.local.get([storageKey]);
++    const proxySettings = stored[storageKey];
++    
++    // Enhanced logging for debugging storage issues
++    debugLog('Raw storage data retrieved', { 
++      storageKey, 
++      stored, 
++      hasStoredData: !!stored,
++      storedKeys: stored ? Object.keys(stored) : [],
++      proxySettings,
++      hasProxySettings: !!proxySettings
++    });
++    
++    if (proxySettings) {
++      debugLog('Proxy settings details', {
++        host: proxySettings.host,
++        port: proxySettings.port,
++        hasUsername: !!proxySettings.username,
++        hasPassword: !!proxySettings.password,
++        appliedAt: proxySettings.appliedAt,
++        appliedAtFormatted: proxySettings.appliedAt ? new Date(proxySettings.appliedAt).toISOString() : 'N/A',
++        allKeys: Object.keys(proxySettings)
++      });
++    } else {
++      debugLog('No proxy settings found in storage', { 
++        storageKey, 
++        windowId,
++        reason: 'proxySettings is null/undefined or missing host/port'
++      });
++    }
++    
++    // Also check for credentials storage
++    const credentialsKey = `window_${windowId}_proxyCredentials`;
++    const storedCredentials = await browser.storage.local.get([credentialsKey]);
++    debugLog('Credentials storage check', {
++      credentialsKey,
++      storedCredentials,
++      hasCredentials: !!storedCredentials[credentialsKey]
++    });
++    
++    // Check WebSocket connection status
++    const wsStatus = await browser.storage.local.get(['wsConnectionStatus']);
++    debugLog('WebSocket connection status from storage', {
++      wsStatus,
++      hasWsStatus: !!wsStatus.wsConnectionStatus,
++      isConnected: wsStatus.wsConnectionStatus?.connected,
++      serverUrl: wsStatus.wsConnectionStatus?.serverUrl
++    });
++    
++    const status = {
++      hasProxy: !!(proxySettings && proxySettings.host && proxySettings.port),
++      proxyConfig: proxySettings && proxySettings.host ? {
++        host: proxySettings.host,
++        port: proxySettings.port,
++        username: proxySettings.username,
++        hasPassword: !!proxySettings.password,
++        appliedAt: proxySettings.appliedAt
++      } : null,
++      timestamp: Date.now(),
++      windowInfo: {
++        id: windowId,
++        userAgent: navigator.userAgent
++      }
++    };
++    
++    debugLog('Final status object being sent', { status });
++    
++    // Send status response back to server
++    sendWebSocketMessage({
++      action: 'proxyStatus',
++      success: true,
++      status: status
++    });
++    
++  } catch (error) {
++    debugLog('Error in get status command', { error: error.message, stack: error.stack });
++    
++    // Send error response back to server
++    sendWebSocketMessage({
++      action: 'proxyStatus',
++      success: false,
++      error: error.message,
++      timestamp: Date.now()
++    });
++  }
++}
++
++// Function to send WebSocket message to external server
++function sendWebSocketMessage(message) {
++  try {
++    if (wsClient && isConnected) {
++      const messageStr = JSON.stringify(message);
++      wsClient.send(messageStr);
++      debugLog('WebSocket message sent to external server', { message });
++    } else {
++      debugLog('Cannot send WebSocket message - not connected', { message });
++    }
++  } catch (error) {
++    debugLog('Error sending WebSocket message', { error: error.message, message });
++  }
++}
++
++// Function to set proxy for specific window
++async function setProxyForWindow(windowId, proxyConfig) {
++  try {
++    debugLog('Setting proxy for specific window', { windowId, proxyConfig });
++    
++    // Get all tabs in the window
++    const tabs = await browser.tabs.query({ windowId });
++    
++    // Store window-specific proxy settings
++    await browser.storage.local.set({
++      [`window_${windowId}_proxy`]: proxyConfig
++    });
++    
++    // Apply proxy to all tabs in the window
++    for (const tab of tabs) {
++      try {
++        await browser.tabs.sendMessage(tab.id, {
++          action: 'setWindowProxy',
++          proxyConfig: proxyConfig
++        });
++      } catch (error) {
++        debugLog(`Failed to send proxy config to tab ${tab.id}`, { error: error.message });
++      }
++    }
++    
++    debugLog('Proxy set for window successfully', { windowId });
++    
++  } catch (error) {
++    debugLog('Error setting proxy for window', { windowId, error: error.message });
++    throw error;
++  }
++}
++
++// Function to set proxy for all windows
++async function setProxyForAllWindows(proxyConfig) {
++  try {
++    debugLog('Setting proxy for all windows', { proxyConfig });
++    
++    const windows = await browser.windows.getAll();
++    
++    for (const window of windows) {
++      await setProxyForWindow(window.id, proxyConfig);
++    }
++    
++    debugLog('Proxy set for all windows successfully');
++    
++  } catch (error) {
++    debugLog('Error setting proxy for all windows', { error: error.message });
++    throw error;
++  }
++}
++
++// Function to remove proxy for specific window
++async function removeProxyForWindow(windowId) {
++  try {
++    debugLog('Removing proxy for specific window', { windowId });
++    
++    // Remove window-specific proxy settings
++    await browser.storage.local.remove([`window_${windowId}_proxy`]);
++    
++    // Get all tabs in the window
++    const tabs = await browser.tabs.query({ windowId });
++    
++    // Remove proxy from all tabs in the window
++    for (const tab of tabs) {
++      try {
++        await browser.tabs.sendMessage(tab.id, {
++          action: 'removeWindowProxy'
++        });
++      } catch (error) {
++        debugLog(`Failed to send proxy removal to tab ${tab.id}`, { error: error.message });
++      }
++    }
++    
++    debugLog('Proxy removed for window successfully', { windowId });
++    
++  } catch (error) {
++    debugLog('Error removing proxy for window', { windowId, error: error.message });
++    throw error;
++  }
++}
++
++// Function to remove proxy for all windows
++async function removeProxyForAllWindows() {
++  try {
++    debugLog('Removing proxy for all windows');
++    
++    const windows = await browser.windows.getAll();
++    
++    for (const window of windows) {
++      await removeProxyForWindow(window.id);
++    }
++    
++    debugLog('Proxy removed for all windows successfully');
++    
++  } catch (error) {
++    debugLog('Error removing proxy for all windows', { error: error.message });
++    throw error;
++  }
++}
++
++// Function to get proxy status for specific window
++async function getProxyStatusForWindow(windowId) {
++  try {
++    const stored = await browser.storage.local.get([`window_${windowId}_proxy`]);
++    const proxyConfig = stored[`window_${windowId}_proxy`];
++    
++    return {
++      windowId: windowId,
++      hasProxy: !!proxyConfig,
++      proxyConfig: proxyConfig
++    };
++    
++  } catch (error) {
++    debugLog('Error getting proxy status for window', { windowId, error: error.message });
++    throw error;
++  }
++}
++
++// Function to get proxy status for all windows
++async function getProxyStatusForAllWindows() {
++  try {
++    const windows = await browser.windows.getAll();
++    const statuses = [];
++    
++    for (const window of windows) {
++      const status = await getProxyStatusForWindow(window.id);
++      statuses.push(status);
++    }
++    
++    return statuses;
++    
++  } catch (error) {
++    debugLog('Error getting proxy status for all windows', { error: error.message });
++    throw error;
++  }
++}
++
++// Function to send WebSocket response
++function sendWebSocketResponse(connectionId, response) {
++  try {
++    const connection = wsConnections.get(connectionId);
++    if (connection && connection.readyState === WebSocket.OPEN) {
++      connection.send(JSON.stringify(response));
++      debugLog('WebSocket response sent', { connectionId, response });
++    } else {
++      debugLog('WebSocket connection not available', { connectionId });
++    }
++  } catch (error) {
++    debugLog('Error sending WebSocket response', { connectionId, error: error.message });
++  }
++}
++
++// Simulated WebSocket listener (in production, this would be a real WebSocket server)
++function startWebSocketListener() {
++  debugLog('Starting WebSocket listener (simulated)');
++  
++  // In a real implementation, you'd use a native host or WebSocket API
++  // For now, we'll simulate the functionality
++  setInterval(() => {
++    if (wsServer && wsServer.status === 'running') {
++      debugLog('WebSocket server heartbeat', { 
++        uptime: Date.now() - wsServer.startTime,
++        connections: wsConnections.size
++      });
++    }
++  }, 30000); // Log every 30 seconds
++}
++
++// Initialize extension
++debugLog('Extension initialization complete');
++
++// Auto-connect to WebSocket server on extension startup
++(async () => {
++  try {
++    debugLog('Checking for WebSocket connection on startup');
++
++    // First, check if we have PROXY_CONTROL_URI set
++    const proxyControlSettings = await browser.storage.local.get(['PROXY_CONTROL_URI']);
++    
++    if (proxyControlSettings.PROXY_CONTROL_URI) {
++      // Use the stored proxy control URI
++      const uri = proxyControlSettings.PROXY_CONTROL_URI;
++      
++      // Validate and format URI
++      let wsUrl = uri;
++      if (!wsUrl.startsWith('ws://') && !wsUrl.startsWith('wss://')) {
++        if (wsUrl.includes(':')) {
++          wsUrl = `ws://${wsUrl}`;
++        } else {
++          wsUrl = `ws://${wsUrl}:8081`; // Default port
++        }
++      }
++      
++      debugLog('Found stored proxy control URI, connecting to WebSocket server', { uri, wsUrl });
++      
++      // Update the global WebSocket server URL
++      wsServerUrl = wsUrl;
++
++      // Connect to the WebSocket server
++      await connectToWebSocketServer(wsUrl);
++      
++    } else {
++      // Check for stored WebSocket connection status
++      const stored = await browser.storage.local.get(['wsConnectionStatus']);
++
++      if (stored.wsConnectionStatus && 
++          stored.wsConnectionStatus.serverUrl && 
++          stored.wsConnectionStatus.connected) {
++        debugLog('Auto-reconnecting to stored WebSocket server on extension startup', { 
++          serverUrl: stored.wsConnectionStatus.serverUrl 
++        });
++        
++        // Attempt to reconnect to the stored WebSocket server
++        await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
++      } else if (stored.wsConnectionStatus && 
++                 stored.wsConnectionStatus.serverUrl && 
++                 !stored.wsConnectionStatus.connected) {
++        debugLog('Found stored WebSocket server URL but connection was disconnected', { 
++          serverUrl: stored.wsConnectionStatus.serverUrl,
++          reason: stored.wsConnectionStatus.reason || 'Unknown'
++        });
++        
++        // Attempt to auto-reconnect to stored server
++        debugLog('Attempting to auto-reconnect to stored WebSocket server');
++        await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
++      } else {
++        // No stored connection - connect to default server
++        debugLog('No stored WebSocket connection found, connecting to default server', { 
++          defaultServer: wsServerUrl 
++        });
++        
++        // Connect to the default WebSocket server
++        // await connectToWebSocketServer(wsServerUrl);
++      }
++    }
++  } catch (error) {
++    debugLog('Error auto-connecting to WebSocket server on startup', { error: error.message });
++  }
++})();
++
++console.log('Proxy Switcher extension loaded with debug logging enabled'); 
+diff --git a/browser/extensions/proxy-switcher/extension/background.js.backup b/browser/extensions/proxy-switcher/extension/background.js.backup
+new file mode 100644
+index 0000000000..444c08f350
+--- /dev/null
++++ b/browser/extensions/proxy-switcher/extension/background.js.backup
+@@ -0,0 +1,1672 @@
++// Background script for Proxy Switcher extension
++
++// Debug logging utility
++const DEBUG = true; // Set to false to disable debug logging
++function debugLog(message, data = null) {
++  if (DEBUG) {
++    const timestamp = new Date().toISOString();
++    const logMessage = `[Proxy Switcher Background] ${timestamp}: ${message}`;
++    if (data) {
++      console.log(logMessage, data);
++    } else {
++      console.log(logMessage);
++    }
++  }
++}
++
++// Initialize extension
++debugLog('Background script initialized');
++
++// Test storage API availability
++debugLog('Testing storage API availability', {
++  hasStorage: !!browser.storage,
++  hasOnChanged: !!browser.storage?.onChanged,
++  hasLocal: !!browser.storage?.local
++});
++
++// Function to handle PROXY_CONTROL_URI changes from web page
++async function handleProxyControlUriChange(newUri) {
++  try {
++    debugLog('Handling PROXY_CONTROL_URI change from web page', { newUri });
++    
++    if (!newUri) {
++      debugLog('PROXY_CONTROL_URI is empty, disconnecting from WebSocket');
++      await disconnectFromWebSocketServer();
++      return;
++    }
++    
++    // Validate and format URI
++    let wsUrl = newUri;
++    if (!wsUrl.startsWith('ws://') && !wsUrl.startsWith('wss://')) {
++      if (wsUrl.includes(':')) {
++        wsUrl = `ws://${wsUrl}`;
++      } else {
++        wsUrl = `ws://${wsUrl}:8081`; // Default port
++      }
++    }
++    
++    debugLog('Formatted WebSocket URL', { originalUri: newUri, formattedUrl: wsUrl });
++    
++    // Update the global WebSocket server URL
++    wsServerUrl = wsUrl;
++    
++    // Disconnect from current server if connected
++    if (isConnected) {
++      debugLog('Disconnecting from current WebSocket server before connecting to new one');
++      await disconnectFromWebSocketServer();
++    }
++    
++    // Connect to the new WebSocket server
++    debugLog('Connecting to new WebSocket server', { wsUrl });
++    await connectToWebSocketServer(wsUrl);
++    
++    showNotification('Connected to new proxy control server', 'success');
++    
++  } catch (error) {
++    debugLog('Error handling PROXY_CONTROL_URI change', { 
++      error: error.message, 
++      newUri 
++    });
++    showNotification('Failed to connect to new proxy control server', 'error');
++  }
++}
++
++// Listen for messages from content script
++browser.runtime.onMessage.addListener(async (message, sender, sendResponse) => {
++  debugLog('Message received from content script', { 
++    action: message.action, 
++    sender: sender.tab ? `Tab ${sender.tab.id}` : 'Unknown',
++    timestamp: Date.now()
++  });
++  if (message.action === 'proxyControlUriChanged') {
++    debugLog('PROXY_CONTROL_URI changed in web page', { uri: message.uri });
++    await handleProxyControlUriChange(message.uri);
++  } else if (message.action === 'getProxyControlUri') {
++    // This is handled by the content script directly
++    debugLog('Background script received getProxyControlUri request');
++  } else {
++    debugLog('Unknown action received', { action: message.action });
++  }
++});
++
++// Test function to manually trigger storage change detection
++async function testStorageChange() {
++  debugLog('Testing storage change detection');
++  try {
++    // Set a test value
++    await browser.storage.local.set({ testKey: 'testValue' });
++    debugLog('Test storage value set');
++    
++    // Wait a moment
++    await new Promise(resolve => setTimeout(resolve, 100));
++    
++    // Change the value
++    await browser.storage.local.set({ testKey: 'testValue2' });
++    debugLog('Test storage value changed');
++    
++    // Clean up
++    await browser.storage.local.remove(['testKey']);
++    debugLog('Test storage value removed');
++  } catch (error) {
++    debugLog('Error testing storage change', { error: error.message });
++  }
++}
++
++// Run test after a short delay
++setTimeout(testStorageChange, 2000);
++
++// Listen for extension installation/update events
++browser.runtime.onInstalled.addListener(async (details) => {
++  debugLog('+++++Extension installed/updated', {
++    reason: details.reason, 
++    previousVersion: details.previousVersion 
++  });
++
++  //get PROXY_CONTROL_URI from local storage
++  const proxyControlUri = await browser.storage.local.get('PROXY_CONTROL_URI');
++  debugLog('PROXY_CONTROL_URI', { proxyControlUri });
++  if (proxyControlUri) {
++    wsServerUrl = proxyControlUri;
++  }
++
++  if (details.reason === 'install') {
++    debugLog('Extension newly installed - initializing WebSocket client');
++    // For new installations, connect to default server
++    debugLog('Extension newly installed - connecting to default WebSocket server');
++    setTimeout(async () => {
++      try {
++        await connectToWebSocketServer(wsServerUrl);
++      } catch (error) {
++        debugLog('Failed to connect to default WebSocket server after installation', { error: error.message });
++      }
++    }, 1000);
++  } else if (details.reason === 'update') {
++    debugLog('Extension updated - checking for existing WebSocket connection');
++    // For updates, check if we should restore the WebSocket connection
++    try {
++      const stored = await browser.storage.local.get(['wsConnectionStatus']);
++      if (stored.wsConnectionStatus && stored.wsConnectionStatus.serverUrl) {
++        debugLog('Attempting to restore WebSocket connection after update', { 
++          serverUrl: stored.wsConnectionStatus.serverUrl 
++        });
++        
++        // Wait a moment for the extension to fully initialize
++        setTimeout(async () => {
++          try {
++            await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
++          } catch (error) {
++            debugLog('Failed to restore WebSocket connection after update', { error: error.message });
++          }
++        }, 1000);
++      } else {
++        // No stored connection - connect to default server
++        debugLog('No stored connection found after update, connecting to default server');
++        setTimeout(async () => {
++          try {
++            await connectToWebSocketServer(wsServerUrl);
++          } catch (error) {
++            debugLog('Failed to connect to default WebSocket server after update', { error: error.message });
++          }
++        }, 1000);
++      }
++    } catch (error) {
++      debugLog('Error checking for WebSocket connection after update', { error: error.message });
++    }
++  }
++});
++
++// Listen for browser startup events
++browser.runtime.onStartup.addListener(async () => {
++  debugLog('+++++ Browser startup detected - checking for WebSocket connection');
++  
++  try {
++    const stored = await browser.storage.local.get(['wsConnectionStatus']);
++    if (stored.wsConnectionStatus && stored.wsConnectionStatus.serverUrl) {
++      debugLog('Attempting to restore WebSocket connection on browser startup', { 
++        serverUrl: stored.wsConnectionStatus.serverUrl 
++      });
++      
++      // Wait a moment for the browser to fully initialize
++      setTimeout(async () => {
++        try {
++          await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
++        } catch (error) {
++          debugLog('Failed to restore WebSocket connection on browser startup', { error: error.message });
++        }
++      }, 2000); // Give browser more time to initialize
++    } else {
++      // No stored connection - connect to default server
++      //get PROXY_CONTROL_URI from local storage
++      const proxyControlUri = await browser.storage.local.get('PROXY_CONTROL_URI');
++      debugLog('PROXY_CONTROL_URI', { proxyControlUri });
++      if (proxyControlUri) {
++        wsServerUrl = proxyControlUri;
++      }
++      debugLog('No stored WebSocket connection found, connecting to default server on browser startup', {
++        defaultServer: wsServerUrl
++      });
++
++      if (wsServerUrl) {
++        debugLog('Connecting to default WebSocket server on browser startup', { 
++          defaultServer: wsServerUrl
++        });
++
++        // Wait a moment for the browser to fully initialize
++        setTimeout(async () => {
++          try {
++            await connectToWebSocketServer(wsServerUrl);
++          } catch (error) {
++            debugLog('Failed to connect to default WebSocket server on browser startup', { error: error.message });
++          }
++        }, 2000); // Give browser more time to initialize
++      } else {
++        debugLog('No default WebSocket server URL found, connecting to default server on browser startup', { 
++          defaultServer: wsServerUrl
++        });
++      }
++
++    }
++  } catch (error) {
++    debugLog('Error checking for WebSocket connection on browser startup', { error: error.message });
++  }
++});
++
++// Listen for window creation events to auto-start WebSocket client
++browser.windows.onCreated.addListener(async (window) => {
++  debugLog('New browser window created', { windowId: window.id });
++  
++  // Auto-start WebSocket client for new windows
++  try {
++    // Check if we have a stored WebSocket server URL
++    const stored = await browser.storage.local.get(['wsConnectionStatus']);
++    if (stored.wsConnectionStatus && stored.wsConnectionStatus.serverUrl) {
++      debugLog('Auto-connecting to stored WebSocket server for new window', { 
++        windowId: window.id, 
++        serverUrl: stored.wsConnectionStatus.serverUrl 
++      });
++      
++      // Connect to the stored WebSocket server
++      await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
++    } else {
++      // No stored connection - connect to default server
++      debugLog('No stored WebSocket server URL found, connecting to default server for new window', { 
++        windowId: window.id,
++        defaultServer: wsServerUrl
++      });
++      
++      // Connect to the default WebSocket server
++      await connectToWebSocketServer(wsServerUrl);
++    }
++  } catch (error) {
++    debugLog('Error auto-connecting WebSocket client for new window', {
++      windowId: window.id, 
++      error: error.message 
++    });
++  }
++});
++
++// Listen for window focus events to ensure WebSocket connection
++browser.windows.onFocusChanged.addListener(async (windowId) => {
++  if (windowId === browser.windows.WINDOW_ID_NONE) {
++    return; // No window is focused
++  }
++  
++  debugLog('Window focus changed', { windowId });
++  
++  // Check if we should auto-connect when a window becomes active
++  try {
++    const stored = await browser.storage.local.get(['wsConnectionStatus']);
++    if (stored.wsConnectionStatus && 
++        stored.wsConnectionStatus.serverUrl && 
++        !isConnected) {
++      debugLog('Auto-connecting to stored WebSocket server on window focus', { 
++        windowId, 
++        serverUrl: stored.wsConnectionStatus.serverUrl 
++      });
++      
++      // Connect to the stored WebSocket server
++      await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
++    } else if (!isConnected) {
++      // No stored connection and not connected - connect to default server
++      debugLog('No stored WebSocket connection found, connecting to default server on window focus', { 
++        windowId,
++        defaultServer: wsServerUrl
++      });
++      
++      // Connect to the default WebSocket server
++      await connectToWebSocketServer(wsServerUrl);
++    }
++  } catch (error) {
++    debugLog('Error auto-connecting WebSocket client on window focus', { 
++      windowId,
++      error: error.message 
++    });
++  }
++});
++
++// Listen for keyboard shortcuts
++browser.commands.onCommand.addListener(async (command) => {
++  debugLog('Keyboard command received', { command, timestamp: Date.now() });
++  
++  if (command === "open-proxy-dialog") {
++    debugLog('Opening proxy dialog via keyboard command');
++    await openProxyDialog();
++  } else if (command === "disable-proxy") {
++    debugLog('Disabling proxy via keyboard command');
++    await disableProxy();
++  } else if (command === "start-websocket-server") {
++    debugLog('Connecting to WebSocket server via keyboard command');
++    await connectToWebSocketServer('ws://localhost:8081');
++  } else if (command === "stop-websocket-server") {
++    debugLog('Disconnecting from WebSocket server via keyboard command');
++    await disconnectFromWebSocketServer();
++  } else {
++    debugLog('Unknown command received', { command });
++  }
++});
++
++// Function to open proxy configuration dialog
++async function openProxyDialog() {
++  debugLog('Opening proxy configuration dialog');
++  
++  try {
++    // Get current window ID for window-specific storage
++    const currentWindow = await browser.windows.getCurrent();
++    const windowId = currentWindow.id;
++    const storageKey = `window_${windowId}_proxy`;
++    
++    debugLog('Retrieving window-specific proxy settings', { windowId, storageKey });
++    
++    // Get current proxy settings from window-specific storage
++    const stored = await browser.storage.local.get([storageKey]);
++    const proxySettings = stored[storageKey] || {};
++    
++    // Convert to expected format for backward compatibility
++    const storedSettings = {
++      proxyHost: proxySettings.host || '',
++      proxyPort: proxySettings.port || '',
++      proxyUsername: proxySettings.username || '',
++      proxyPassword: proxySettings.password || ''
++    };
++    
++    debugLog('Retrieved window-specific settings', { 
++      windowId,
++      hasHost: !!storedSettings.proxyHost, 
++      hasPort: !!storedSettings.proxyPort, 
++      hasUsername: !!storedSettings.proxyUsername, 
++      hasPassword: !!storedSettings.proxyPassword 
++    });
++    
++    // Get the active tab to inject the dialog
++    debugLog('Getting active tab for dialog injection');
++    const [activeTab] = await browser.tabs.query({ active: true, currentWindow: true });
++    
++               if (!activeTab) {
++             debugLog('No active tab found, cannot show dialog');
++             showNotification('No active tab found to show proxy dialog!', 'error');
++             return;
++           }
++
++           // Check if this is a restricted page where content scripts can't run
++           if (activeTab.url && (activeTab.url.startsWith('about:') || activeTab.url.startsWith('chrome:') || activeTab.url.startsWith('moz-extension:'))) {
++             debugLog('Cannot show dialog on restricted page', { 
++               tabId: activeTab.id, 
++               url: activeTab.url 
++             });
++             showNotification('Cannot show proxy dialog on this page. Try a regular website.', 'warning');
++             return;
++           }
++
++           debugLog('Active tab found', { tabId: activeTab.id, url: activeTab.url });
++    
++               // Send message to content script to create and show the dialog
++           debugLog('Sending message to content script to create dialog');
++           try {
++             await browser.tabs.sendMessage(activeTab.id, {
++               action: 'createProxyDialog',
++               storedSettings: storedSettings
++             });
++             debugLog('Dialog creation message sent to content script');
++           } catch (messageError) {
++             debugLog('Failed to send message to content script', { 
++               error: messageError.message, 
++               tabId: activeTab.id,
++               tabUrl: activeTab.url 
++             });
++             
++             // Check if this is a content script connection error
++             if (messageError.message.includes('Receiving end does not exist')) {
++               // Try to inject the content script first
++               debugLog('Attempting to inject content script before sending message');
++               try {
++                 await browser.tabs.executeScript(activeTab.id, {
++                   file: 'content.js'
++                 });
++                 debugLog('Content script injected successfully');
++                 
++                 // Wait a moment for the script to initialize
++                 await new Promise(resolve => setTimeout(resolve, 100));
++                 
++                 // Try sending the message again
++                 await browser.tabs.sendMessage(activeTab.id, {
++                   action: 'createProxyDialog',
++                   storedSettings: storedSettings
++                 });
++                 debugLog('Dialog creation message sent after content script injection');
++               } catch (injectionError) {
++                 debugLog('Failed to inject content script', { 
++                   error: injectionError.message 
++                 });
++                 
++                 // Show error to user
++                 showNotification('Cannot show proxy dialog on this page. Try a regular website.', 'error');
++                 return;
++               }
++             } else {
++               // Other error - show generic message
++               showNotification('Failed to open proxy dialog on this page.', 'error');
++               return;
++             }
++           }
++
++  } catch (error) {
++    debugLog('Error opening proxy dialog', { error: error.message, stack: error.stack });
++    console.error('Error opening proxy dialog:', error);
++    
++    // Show error notification
++    showNotification('Failed to open proxy dialog!', 'error');
++  }
++}
++
++// Function to create proxy configuration dialog
++// This function is now handled by the content script
++async function createProxyDialog(storedSettings) {
++  debugLog('createProxyDialog called in background script - this should not happen');
++  throw new Error('createProxyDialog should not be called in background script');
++}
++
++// Function to apply proxy configuration
++async function applyProxy(config) {
++  debugLog('Applying proxy configuration', { 
++    host: config.host, 
++    port: config.port, 
++    hasUsername: !!config.username, 
++    hasPassword: !!config.password 
++  });
++  
++  try {
++    // Get current window ID for window-specific storage
++    const currentWindow = await browser.windows.getCurrent();
++    const windowId = currentWindow.id;
++    debugLog('Current window ID for proxy storage', { windowId });
++    
++    // Save proxy settings to window-specific storage
++    const storageKey = `window_${windowId}_proxy`;
++    debugLog('Saving proxy settings to window-specific storage', { storageKey });
++    
++    await browser.storage.local.set({
++      [storageKey]: {
++        host: config.host,
++        port: config.port,
++        username: config.username,
++        password: config.password,
++        appliedAt: Date.now()
++      }
++    });
++    debugLog('Proxy settings saved to window-specific storage successfully');
++
++    // Configure proxy settings using the proxy API
++    // Note: Firefox proxy API doesn't support authentication directly
++    // Authentication is handled by the browser's proxy authentication system
++    const proxyConfig = {
++      proxyType: "manual",
++      http: `${config.host}:${config.port}`,
++      httpProxyAll: true,
++      ssl: `${config.host}:${config.port}`,
++      sslProxyAll: true,
++      ftp: `${config.host}:${config.port}`,
++      ftpProxyAll: true,
++      socks: `${config.host}:${config.port}`,
++      socksProxyAll: true
++    };
++    
++    // For authenticated proxies, we need to use the proxy.onRequest API
++    // This allows us to intercept requests and add authentication headers
++    if (config.username && config.password) {
++      debugLog('Setting up authenticated proxy with onRequest listener', {
++        hasUsername: !!config.username,
++        hasPassword: !!config.password
++      });
++
++      // Remove any existing proxy listeners
++      if (browser.proxy.onRequest.hasListener(handleProxyRequest)) {
++        browser.proxy.onRequest.removeListener(handleProxyRequest);
++      }
++      if (browser.webRequest.onAuthRequired.hasListener(handleProxyAuthRequired)) {
++        browser.webRequest.onAuthRequired.removeListener(handleProxyAuthRequired);
++      }
++      
++      // Add proxy request listener for authentication
++      browser.proxy.onRequest.addListener(handleProxyRequest, {
++        urls: ['*://*/*']
++      });
++      
++      // Add web request auth listener for proxy authentication challenges
++      browser.webRequest.onAuthRequired.addListener(handleProxyAuthRequired, {
++        urls: ['*://*/*']
++      }, ['blocking']);
++
++      // Store credentials for the proxy request handler (window-specific)
++      const credentialsKey = `window_${windowId}_proxyCredentials`;
++      await browser.storage.local.set({
++        [credentialsKey]: {
++          host: config.host,
++          port: config.port,
++          username: config.username,
++          password: config.password
++        }
++      });
++      
++      debugLog('Authenticated proxy listeners configured successfully');
++    } else {
++      debugLog('No authentication credentials provided, using basic proxy configuration');
++      
++      // Remove proxy listener if no authentication is needed
++      if (browser.proxy.onRequest.hasListener(handleProxyRequest)) {
++        browser.proxy.onRequest.removeListener(handleProxyRequest);
++        await browser.storage.local.remove(['proxyCredentials']);
++      }
++    }
++    
++    debugLog('Proxy configuration object created', { proxyConfig });
++    
++    // Apply proxy configuration
++    debugLog('Setting proxy settings via browser.proxy.settings.set');
++    let proxyApplied = false;
++    let lastError = null;
++    
++    try {
++      // Try to set proxy without specifying scope first
++      await browser.proxy.settings.set({
++        value: proxyConfig
++      });
++      debugLog('Proxy settings applied successfully via browser API (default scope)');
++      proxyApplied = true;
++    } catch (proxyError) {
++      lastError = proxyError;
++      debugLog('Proxy API error with default scope, trying with regular scope', { 
++        error: proxyError.message 
++      });
++      
++      try {
++        // Try with regular scope
++        await browser.proxy.settings.set({
++          value: proxyConfig,
++          scope: 'regular'
++        });
++        debugLog('Proxy settings applied successfully via browser API (regular scope)');
++        proxyApplied = true;
++      } catch (scopeError) {
++        lastError = scopeError;
++        debugLog('Proxy API error with scope specification', { 
++          error: scopeError.message 
++        });
++      }
++    }
++    
++    if (!proxyApplied) {
++      debugLog('All proxy API attempts failed, but continuing with storage', {
++        lastError: lastError.message 
++      });
++      
++      // Show a warning notification but don't fail completely
++      showNotification('Proxy settings saved but Firefox proxy API is restricted. You may need to configure proxy manually in Firefox settings.', 'warning');
++      
++      // Don't throw an error - just log the issue and continue
++      debugLog('Continuing despite proxy API failure - settings saved to storage');
++    }
++    
++    // Apply WebRTC privacy settings to reduce IP leak risk when proxy is enabled
++    try {
++      debugLog('Applying WebRTC privacy settings for proxy leak prevention');
++      if (browser.privacy && browser.privacy.network) {
++        // Disable multiple routes (Chrome/Firefox where supported)
++        if (browser.privacy.network.webRTCMultipleRoutesEnabled) {
++          await browser.privacy.network.webRTCMultipleRoutesEnabled.set({ value: false });
++          debugLog('Set webRTCMultipleRoutesEnabled to false');
++        }
++        // Route only through proxy / disable non-proxied UDP (Chrome)
++        if (browser.privacy.network.webRTCIPHandlingPolicy) {
++          // Prefer disabling non-proxied UDP so WebRTC uses the proxy
++          await browser.privacy.network.webRTCIPHandlingPolicy.set({ value: 'disable_non_proxied_udp' });
++          debugLog('Set webRTCIPHandlingPolicy to disable_non_proxied_udp');
++        }
++        // Optionally ensure PeerConnection stays enabled (some apps need it). We do not toggle it off here.
++        // If needed, detect and log availability only.
++        if (browser.privacy.network.peerConnectionEnabled) {
++          const current = await browser.privacy.network.peerConnectionEnabled.get({});
++          debugLog('peerConnectionEnabled availability detected', { currentValue: current?.value });
++        }
++      } else {
++        debugLog('browser.privacy.network not available; skipping WebRTC privacy settings');
++      }
++    } catch (privacyError) {
++      debugLog('Failed to apply WebRTC privacy settings', { error: privacyError.message });
++    }
++    
++    // Show success notification
++    debugLog('Showing success notification');
++    showNotification('Proxy configuration applied successfully!', 'success');
++    
++               // Send notification to all tabs
++           debugLog('Sending success notification to all tabs');
++           const tabs = await browser.tabs.query({});
++           debugLog('Found tabs to notify', { tabCount: tabs.length });
++
++           let successCount = 0;
++           let errorCount = 0;
++           let connectionErrorCount = 0;
++
++           for (const tab of tabs) {
++             try {
++               await browser.tabs.sendMessage(tab.id, {
++                 action: 'showNotification',
++                 message: 'Proxy configuration applied successfully!',
++                 type: 'success'
++               });
++               successCount++;
++             } catch (error) {
++               if (error.message.includes('Receiving end does not exist')) {
++                 connectionErrorCount++;
++                 debugLog(`Content script not available on tab ${tab.id}`, { 
++                   tabId: tab.id, 
++                   tabUrl: tab.url 
++                 });
++               } else {
++                 errorCount++;
++                 debugLog(`Failed to send message to tab ${tab.id}`, { 
++                   error: error.message, 
++                   tabId: tab.id, 
++                   tabUrl: tab.url 
++                 });
++               }
++             }
++           }
++    
++               debugLog('Tab notification results', { successCount, errorCount, connectionErrorCount, totalTabs: tabs.length });
++    
++  } catch (error) {
++    debugLog('Error applying proxy configuration', { 
++      error: error.message, 
++      stack: error.stack,
++      config: config 
++    });
++    console.error('Error applying proxy:', error);
++    
++    showNotification('Failed to apply proxy configuration!', 'error');
++    
++               // Send error notification to all tabs
++           debugLog('Sending error notification to all tabs');
++           const tabs = await browser.tabs.query({});
++
++           let successCount = 0;
++           let errorCount = 0;
++           let connectionErrorCount = 0;
++
++           for (const tab of tabs) {
++             try {
++               await browser.tabs.sendMessage(tab.id, {
++                 action: 'showNotification',
++                 message: 'Failed to apply proxy configuration!',
++                 type: 'error'
++               });
++               successCount++;
++             } catch (error) {
++               if (error.message.includes('Receiving end does not exist')) {
++                 connectionErrorCount++;
++                 debugLog(`Content script not available on tab ${tab.id}`, { 
++                   tabId: tab.id, 
++                   tabUrl: tab.url 
++                 });
++               } else {
++                 errorCount++;
++                 debugLog(`Failed to send error message to tab ${tab.id}`, { 
++                   error: error.message, 
++                   tabId: tab.id 
++                 });
++               }
++             }
++           }
++
++           debugLog('Error notification results', { successCount, errorCount, connectionErrorCount, totalTabs: tabs.length });
++  }
++}
++
++// Function to disable proxy
++async function disableProxy() {
++  debugLog('Disabling proxy configuration');
++  
++  try {
++    // Clear proxy settings
++    debugLog('Clearing proxy settings via browser.proxy.settings.clear');
++    try {
++      // Try to clear proxy without specifying scope first
++      await browser.proxy.settings.clear();
++      debugLog('Proxy settings cleared successfully via browser API (default scope)');
++    } catch (proxyError) {
++      debugLog('Proxy clear API error, trying with regular scope', { 
++        error: proxyError.message 
++      });
++      
++      try {
++        // Try with regular scope
++        await browser.proxy.settings.clear({
++          scope: 'regular'
++        });
++        debugLog('Proxy settings cleared successfully via browser API (regular scope)');
++      } catch (scopeError) {
++        debugLog('Proxy clear API error with scope specification', { 
++          error: scopeError.message 
++        });
++        
++        // Still continue with storage cleanup
++        debugLog('Continuing with storage cleanup despite API failure');
++      }
++    }
++    
++    // Clear stored settings from current window
++    debugLog('Clearing stored proxy settings from current window');
++    const currentWindow = await browser.windows.getCurrent();
++    const windowId = currentWindow.id;
++    const storageKey = `window_${windowId}_proxy`;
++    const credentialsKey = `window_${windowId}_proxyCredentials`;
++    
++    debugLog('Removing window-specific proxy settings', { windowId, storageKey, credentialsKey });
++    await browser.storage.local.remove([storageKey, credentialsKey]);
++    debugLog('Window-specific proxy settings cleared successfully');
++    
++    // Remove proxy listeners if they exist
++    if (browser.proxy.onRequest.hasListener(handleProxyRequest)) {
++      debugLog('Removing proxy request listener');
++      browser.proxy.onRequest.removeListener(handleProxyRequest);
++    }
++    if (browser.webRequest.onAuthRequired.hasListener(handleProxyAuthRequired)) {
++      debugLog('Removing proxy auth required listener');
++      browser.webRequest.onAuthRequired.removeListener(handleProxyAuthRequired);
++    }
++
++    // Restore WebRTC privacy defaults after disabling proxy
++    try {
++      debugLog('Restoring WebRTC privacy settings to defaults after disabling proxy');
++      if (browser.privacy && browser.privacy.network) {
++        if (browser.privacy.network.webRTCMultipleRoutesEnabled) {
++          await browser.privacy.network.webRTCMultipleRoutesEnabled.set({ value: true });
++          debugLog('Restored webRTCMultipleRoutesEnabled to true');
++        }
++        if (browser.privacy.network.webRTCIPHandlingPolicy) {
++          await browser.privacy.network.webRTCIPHandlingPolicy.set({ value: 'default' });
++          debugLog('Restored webRTCIPHandlingPolicy to default');
++        }
++        // We intentionally do not force peerConnectionEnabled to any value here.
++      } else {
++        debugLog('browser.privacy.network not available; skipping WebRTC privacy restore');
++      }
++    } catch (privacyRestoreError) {
++      debugLog('Failed to restore WebRTC privacy settings', { error: privacyRestoreError.message });
++    }
++
++    // Show success notification
++    debugLog('Showing success notification for proxy disable');
++    showNotification('Proxy configuration disabled successfully!', 'success');
++    
++    // Send notification to all tabs
++    debugLog('Sending success notification to all tabs');
++    const tabs = await browser.tabs.query({});
++    debugLog('Found tabs to notify for disable', { tabCount: tabs.length });
++    
++        let successCount = 0;
++    let errorCount = 0;
++    let connectionErrorCount = 0;
++
++    for (const tab of tabs) {
++      try {
++        await browser.tabs.sendMessage(tab.id, {
++          action: 'showNotification',
++          message: 'Proxy configuration disabled successfully!',
++          type: 'success'
++        });
++        successCount++;
++      } catch (error) {
++        if (error.message.includes('Receiving end does not exist')) {
++          connectionErrorCount++;
++          debugLog(`Content script not available on tab ${tab.id}`, { 
++            tabId: tab.id, 
++            tabUrl: tab.url 
++          });
++        } else {
++          errorCount++;
++          debugLog(`Failed to send disable message to tab ${tab.id}`, { 
++            error: error.message, 
++            tabId: tab.id, 
++            tabUrl: tab.url 
++          });
++        }
++      }
++    }
++
++    debugLog('Disable notification results', { successCount, errorCount, connectionErrorCount, totalTabs: tabs.length });
++    
++  } catch (error) {
++    debugLog('Error disabling proxy configuration', { 
++      error: error.message, 
++      stack: error.stack
++    });
++    console.error('Error disabling proxy:', error);
++    
++    showNotification('Failed to disable proxy configuration!', 'error');
++    
++    // Send error notification to all tabs
++    debugLog('Sending error notification to all tabs for disable failure');
++    const tabs = await browser.tabs.query({});
++    
++    let successCount = 0;
++    let errorCount = 0;
++    
++    for (const tab of tabs) {
++      try {
++        await browser.tabs.sendMessage(tab.id, {
++          action: 'showNotification',
++          message: 'Failed to disable proxy configuration!',
++          type: 'error'
++        });
++        successCount++;
++      } catch (error) {
++        errorCount++;
++        debugLog(`Failed to send disable error message to tab ${tab.id}`, { 
++          error: error.message, 
++          tabId: tab.id 
++        });
++      }
++    }
++    
++    debugLog('Disable error notification results', { successCount, errorCount, totalTabs: tabs.length });
++  }
++}
++
++// Function to handle proxy requests for authentication
++async function handleProxyRequest(requestInfo) {
++  debugLog('Proxy request intercepted', {
++    url: requestInfo.url, 
++    type: requestInfo.type 
++  });
++  
++  try {
++    // Get current window ID to find window-specific proxy settings
++    const currentWindow = await browser.windows.getCurrent();
++    const windowId = currentWindow.id;
++    const storageKey = `window_${windowId}_proxy`;
++    
++    debugLog('Looking for window-specific proxy settings', { windowId, storageKey });
++    
++    // Get stored proxy settings for current window
++    const stored = await browser.storage.local.get([storageKey]);
++    const proxySettings = stored[storageKey];
++    
++    if (proxySettings && proxySettings.host && proxySettings.port) {
++      debugLog('Using window-specific proxy configuration', {
++        windowId,
++        host: proxySettings.host,
++        port: proxySettings.port,
++        hasUsername: !!proxySettings.username,
++        hasPassword: !!proxySettings.password
++      });
++
++      // Return proxy configuration with authentication if credentials exist
++      const proxyConfig = {
++        type: "http",
++        host: proxySettings.host,
++        port: parseInt(proxySettings.port),
++        proxyDNS: true
++      };
++      
++      if (proxySettings.username && proxySettings.password) {
++        proxyConfig.username = proxySettings.username;
++        proxyConfig.password = proxySettings.password;
++        debugLog('Adding authentication to proxy request');
++      }
++      
++      return proxyConfig;
++    } else {
++      debugLog('No window-specific proxy configuration found, returning direct connection', { windowId });
++      return { type: "direct" };
++    }
++  } catch (error) {
++    debugLog('Error in proxy request handler', { 
++      error: error.message, 
++      url: requestInfo.url 
++    });
++    
++    // Fallback to direct connection
++    return { type: "direct" };
++  }
++}
++
++// Function to handle proxy authentication challenges
++async function handleProxyAuthRequired(authInfo) {
++  debugLog('Proxy authentication required', { 
++    url: authInfo.url, 
++    host: authInfo.host,
++    port: authInfo.port,
++    scheme: authInfo.scheme,
++    realm: authInfo.realm,
++    isProxy: authInfo.isProxy
++  });
++  
++  try {
++    // Get current window ID to find window-specific proxy settings
++    const currentWindow = await browser.windows.getCurrent();
++    const windowId = currentWindow.id;
++    const storageKey = `window_${windowId}_proxy`;
++    
++    debugLog('Looking for window-specific proxy credentials', { windowId, storageKey });
++    
++    // Get stored proxy settings for current window
++    const stored = await browser.storage.local.get([storageKey]);
++    const proxySettings = stored[storageKey];
++    
++    if (proxySettings && proxySettings.username && proxySettings.password) {
++      debugLog('Using stored proxy credentials for authentication', {
++        windowId,
++        host: proxySettings.host,
++        port: proxySettings.port,
++        hasUsername: !!proxySettings.username,
++        hasPassword: !!proxySettings.password
++      });
++      
++      // Return credentials for the proxy authentication challenge
++      return {
++        authCredentials: {
++          username: proxySettings.username,
++          password: proxySettings.password
++        }
++      };
++    } else {
++      debugLog('No stored proxy credentials found for authentication challenge', {
++        windowId,
++        reason: 'Missing username or password in stored settings'
++      });
++      
++      // Return null to let the browser handle the authentication (show login prompt)
++      return null;
++    }
++  } catch (error) {
++    debugLog('Error in proxy authentication handler', { 
++      error: error.message, 
++      url: authInfo.url,
++      stack: error.stack
++    });
++    
++    // Return null to let the browser handle the authentication
++    return null;
++  }
++}
++
++// Function to show notification
++function showNotification(message, type) {
++  debugLog('Showing notification', { message, type, timestamp: Date.now() });
++  
++  const notification = document.createElement('div');
++  
++  // Set background color based on notification type
++  let backgroundColor;
++  switch (type) {
++    case 'success':
++      backgroundColor = '#4caf50';
++      break;
++    case 'warning':
++      backgroundColor = '#ff9800';
++      break;
++    case 'error':
++      backgroundColor = '#f44336';
++      break;
++    default:
++      backgroundColor = '#2196f3';
++  }
++  
++  notification.style.cssText = `
++    position: fixed;
++    top: 20px;
++    right: 20px;
++    background: ${backgroundColor};
++    color: white;
++    padding: 12px 20px;
++    border-radius: 4px;
++    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
++    z-index: 10001;
++    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
++    font-size: 14px;
++  `;
++  notification.textContent = message;
++  
++  document.body.appendChild(notification);
++  debugLog('Notification added to DOM', { message, type });
++  
++  // Remove notification after 3 seconds
++  setTimeout(() => {
++    if (notification.parentNode) {
++      notification.remove();
++      debugLog('Notification removed from DOM', { message, type });
++    }
++  }, 3000);
++}
++
++// Check what's available in browser.privacy API
++debugLog('browser.privacy API available', {
++  hasPrivacy: !!browser.privacy,
++  privacyKeys: browser.privacy ? Object.keys(browser.privacy) : [],
++  services: browser.privacy?.services ? Object.keys(browser.privacy.services) : [],
++  network: browser.privacy?.network ? Object.keys(browser.privacy.network) : [],
++  websites: browser.privacy?.websites ? Object.keys(browser.privacy.websites) : []
++});
++
++// WebSocket client for each browser window
++let wsClient = null;
++let wsServerUrl = ''; // Default WebSocket server URL
++let isConnected = false;
++let reconnectInterval = null;
++let reconnectAttempts = 0;
++const MAX_RECONNECT_ATTEMPTS = 10;
++
++// Function to connect to external WebSocket server
++async function connectToWebSocketServer(serverUrl) {
++  try {
++    debugLog('Connecting to external WebSocket server', { serverUrl });
++    
++    if (wsClient) {
++      wsClient.close();
++      wsClient = null;
++    }
++    
++    wsClient = new WebSocket(serverUrl);
++    wsServerUrl = serverUrl;
++    
++    wsClient.onopen = async () => {
++      debugLog('Connected to external WebSocket server');
++      isConnected = true;
++      reconnectAttempts = 0;
++
++      // Get current window ID for connection info
++      const currentWindow = await browser.windows.getCurrent();
++      const windowId = currentWindow.id;
++
++      // Send connection info to server
++      sendWebSocketMessage({
++        action: 'windowConnected',
++        windowInfo: {
++          id: windowId,
++          userAgent: navigator.userAgent,
++          timestamp: Date.now()
++        }
++      });
++      
++      showNotification('Connected to proxy management server', 'success');
++      
++      // Save connection status (global for the extension)
++      await browser.storage.local.set({
++        wsConnectionStatus: {
++          connected: true,
++          serverUrl: serverUrl,
++          connectedAt: Date.now(),
++          lastConnectedWindowId: windowId
++        }
++      });
++    };
++    
++    wsClient.onmessage = (event) => {
++      handleWebSocketMessage(event.data);
++    };
++    
++    wsClient.onclose = async (event) => {
++      debugLog('Disconnected from WebSocket server', { 
++        code: event.code, 
++        reason: event.reason 
++      });
++      isConnected = false;
++      
++      // Update storage
++      await browser.storage.local.set({
++        wsConnectionStatus: {
++          connected: false,
++          serverUrl: serverUrl,
++          disconnectedAt: Date.now(),
++          reason: event.reason || 'Connection closed'
++        }
++      });
++      
++      // Attempt to reconnect if not manually closed
++      if (event.code !== 1000) {
++        attemptReconnect();
++      }
++    };
++    
++    wsClient.onerror = (error) => {
++      debugLog('WebSocket connection error', { error });
++      showNotification('WebSocket connection error', 'error');
++    };
++    
++  } catch (error) {
++    debugLog('Error connecting to WebSocket server', { error: error.message });
++    showNotification('Failed to connect to WebSocket server', 'error');
++    throw error;
++  }
++}
++
++// Function to disconnect from WebSocket server
++async function disconnectFromWebSocketServer() {
++  try {
++    debugLog('Disconnecting from WebSocket server');
++    
++    if (wsClient) {
++
++      // Send disconnect message
++      if (isConnected) {
++              // Get current window ID for disconnect info
++      const currentWindow = await browser.windows.getCurrent();
++      const windowId = currentWindow.id;
++      
++      sendWebSocketMessage({
++        action: 'windowDisconnected',
++        windowInfo: {
++          id: windowId,
++          timestamp: Date.now()
++        }
++      });
++      
++      // Update connection status to reflect disconnection
++      await browser.storage.local.set({
++        wsConnectionStatus: {
++          connected: false,
++          serverUrl: wsServerUrl,
++          disconnectedAt: Date.now(),
++          reason: 'Manual disconnect',
++          lastConnectedWindowId: windowId
++        }
++      });
++      }
++      
++      wsClient.close(1000, 'Manual disconnect');
++      wsClient = null;
++      isConnected = false;
++      
++      // Update storage
++      await browser.storage.local.set({
++        wsConnectionStatus: {
++          connected: false,
++          serverUrl: wsServerUrl,
++          disconnectedAt: Date.now(),
++          reason: 'Manual disconnect'
++        }
++      });
++      
++      showNotification('Disconnected from proxy management server', 'success');
++      debugLog('Disconnected from WebSocket server successfully');
++    }
++    
++  } catch (error) {
++    debugLog('Error disconnecting from WebSocket server', { error: error.message });
++    showNotification('Failed to disconnect from WebSocket server', 'error');
++  }
++}
++
++// Function to attempt reconnection
++async function attemptReconnect() {
++  if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
++    debugLog('Max reconnection attempts reached');
++    showNotification('Failed to reconnect to proxy server after multiple attempts', 'error');
++    return;
++  }
++
++  reconnectAttempts++;
++  debugLog(`Attempting to reconnect (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`);
++
++  try {
++    if (wsServerUrl) {
++      await connectToWebSocketServer(wsServerUrl);
++    }
++  } catch (error) {
++    debugLog('Reconnection attempt failed', { error: error.message });
++    // If connection fails, schedule the next attempt
++    if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
++      attemptReconnect();
++    }
++  }
++}
++
++// Function to handle WebSocket messages from external server
++async function handleWebSocketMessage(message) {
++  try {
++    debugLog('Received WebSocket message from external server', { message });
++    
++    const data = typeof message === 'string' ? JSON.parse(message) : message;
++    
++    switch (data.action) {
++      case 'setProxy':
++        await handleSetProxyCommand(data);
++        break;
++        
++      case 'removeProxy':
++        await handleRemoveProxyCommand(data);
++        break;
++
++      case 'getStatus':
++        await handleGetStatusCommand(data);
++        break;
++        
++      case 'ping':
++        // Respond to ping with pong
++        sendWebSocketMessage({
++          action: 'pong',
++          timestamp: Date.now(),
++          windowId: 'firefox-window'
++        });
++        break;
++        
++      default:
++        debugLog('Unknown WebSocket action', { action: data.action });
++        sendWebSocketMessage({
++          action: 'error',
++          error: 'Unknown action',
++          originalAction: data.action
++        });
++    }
++    
++  } catch (error) {
++    debugLog('Error handling WebSocket message', { 
++      error: error.message,
++      message: message 
++    });
++    
++    sendWebSocketMessage({
++      action: 'error',
++      error: error.message
++    });
++  }
++}
++
++// Handle set proxy command from external server
++async function handleSetProxyCommand(data) {
++  try {
++    const { proxyConfig } = data;
++    
++    debugLog('Setting proxy from external server', { proxyConfig });
++    
++    // Apply proxy configuration to this browser window
++    await applyProxy(proxyConfig);
++    
++    // Send success response back to server
++    sendWebSocketMessage({
++      action: 'proxySet',
++      success: true,
++      message: 'Proxy configuration applied successfully',
++      timestamp: Date.now()
++    });
++    
++  } catch (error) {
++    debugLog('Error in set proxy command', { error: error.message });
++
++    // Send error response back to server
++    sendWebSocketMessage({
++      action: 'proxySet',
++      success: false,
++      error: error.message,
++      timestamp: Date.now()
++    });
++  }
++}
++
++// Handle remove proxy command from external server
++async function handleRemoveProxyCommand(data) {
++  try {
++    debugLog('Removing proxy from external server');
++    
++    // Remove proxy configuration from this browser window
++    await disableProxy();
++    
++    // Send success response back to server
++    sendWebSocketMessage({
++      action: 'proxyRemoved',
++      success: true,
++      message: 'Proxy configuration removed successfully',
++      timestamp: Date.now()
++    });
++    
++  } catch (error) {
++    debugLog('Error in remove proxy command', { error: error.message });
++    
++    // Send error response back to server
++    sendWebSocketMessage({
++      action: 'proxyRemoved',
++      success: false,
++      error: error.message,
++      timestamp: Date.now()
++    });
++  }
++}
++
++// Handle get status command from external server
++async function handleGetStatusCommand(data) {
++  try {
++    debugLog('Getting proxy status for external server');
++    
++    // Get current window ID for window-specific storage
++    const currentWindow = await browser.windows.getCurrent();
++    const windowId = currentWindow.id;
++    const storageKey = `window_${windowId}_proxy`;
++    
++    debugLog('Getting proxy status for window', { windowId, storageKey });
++
++    // Get current proxy status from window-specific storage
++    const stored = await browser.storage.local.get([storageKey]);
++    const proxySettings = stored[storageKey];
++    
++    // Enhanced logging for debugging storage issues
++    debugLog('Raw storage data retrieved', { 
++      storageKey, 
++      stored, 
++      hasStoredData: !!stored,
++      storedKeys: stored ? Object.keys(stored) : [],
++      proxySettings,
++      hasProxySettings: !!proxySettings
++    });
++    
++    if (proxySettings) {
++      debugLog('Proxy settings details', {
++        host: proxySettings.host,
++        port: proxySettings.port,
++        hasUsername: !!proxySettings.username,
++        hasPassword: !!proxySettings.password,
++        appliedAt: proxySettings.appliedAt,
++        appliedAtFormatted: proxySettings.appliedAt ? new Date(proxySettings.appliedAt).toISOString() : 'N/A',
++        allKeys: Object.keys(proxySettings)
++      });
++    } else {
++      debugLog('No proxy settings found in storage', { 
++        storageKey, 
++        windowId,
++        reason: 'proxySettings is null/undefined or missing host/port'
++      });
++    }
++    
++    // Also check for credentials storage
++    const credentialsKey = `window_${windowId}_proxyCredentials`;
++    const storedCredentials = await browser.storage.local.get([credentialsKey]);
++    debugLog('Credentials storage check', {
++      credentialsKey,
++      storedCredentials,
++      hasCredentials: !!storedCredentials[credentialsKey]
++    });
++    
++    // Check WebSocket connection status
++    const wsStatus = await browser.storage.local.get(['wsConnectionStatus']);
++    debugLog('WebSocket connection status from storage', {
++      wsStatus,
++      hasWsStatus: !!wsStatus.wsConnectionStatus,
++      isConnected: wsStatus.wsConnectionStatus?.connected,
++      serverUrl: wsStatus.wsConnectionStatus?.serverUrl
++    });
++    
++    const status = {
++      hasProxy: !!(proxySettings && proxySettings.host && proxySettings.port),
++      proxyConfig: proxySettings && proxySettings.host ? {
++        host: proxySettings.host,
++        port: proxySettings.port,
++        username: proxySettings.username,
++        hasPassword: !!proxySettings.password,
++        appliedAt: proxySettings.appliedAt
++      } : null,
++      timestamp: Date.now(),
++      windowInfo: {
++        id: windowId,
++        userAgent: navigator.userAgent
++      }
++    };
++    
++    debugLog('Final status object being sent', { status });
++    
++    // Send status response back to server
++    sendWebSocketMessage({
++      action: 'proxyStatus',
++      success: true,
++      status: status
++    });
++    
++  } catch (error) {
++    debugLog('Error in get status command', { error: error.message, stack: error.stack });
++    
++    // Send error response back to server
++    sendWebSocketMessage({
++      action: 'proxyStatus',
++      success: false,
++      error: error.message,
++      timestamp: Date.now()
++    });
++  }
++}
++
++// Function to send WebSocket message to external server
++function sendWebSocketMessage(message) {
++  try {
++    if (wsClient && isConnected) {
++      const messageStr = JSON.stringify(message);
++      wsClient.send(messageStr);
++      debugLog('WebSocket message sent to external server', { message });
++    } else {
++      debugLog('Cannot send WebSocket message - not connected', { message });
++    }
++  } catch (error) {
++    debugLog('Error sending WebSocket message', { error: error.message, message });
++  }
++}
++
++// Function to set proxy for specific window
++async function setProxyForWindow(windowId, proxyConfig) {
++  try {
++    debugLog('Setting proxy for specific window', { windowId, proxyConfig });
++    
++    // Get all tabs in the window
++    const tabs = await browser.tabs.query({ windowId });
++    
++    // Store window-specific proxy settings
++    await browser.storage.local.set({
++      [`window_${windowId}_proxy`]: proxyConfig
++    });
++    
++    // Apply proxy to all tabs in the window
++    for (const tab of tabs) {
++      try {
++        await browser.tabs.sendMessage(tab.id, {
++          action: 'setWindowProxy',
++          proxyConfig: proxyConfig
++        });
++      } catch (error) {
++        debugLog(`Failed to send proxy config to tab ${tab.id}`, { error: error.message });
++      }
++    }
++    
++    debugLog('Proxy set for window successfully', { windowId });
++    
++  } catch (error) {
++    debugLog('Error setting proxy for window', { windowId, error: error.message });
++    throw error;
++  }
++}
++
++// Function to set proxy for all windows
++async function setProxyForAllWindows(proxyConfig) {
++  try {
++    debugLog('Setting proxy for all windows', { proxyConfig });
++    
++    const windows = await browser.windows.getAll();
++    
++    for (const window of windows) {
++      await setProxyForWindow(window.id, proxyConfig);
++    }
++    
++    debugLog('Proxy set for all windows successfully');
++    
++  } catch (error) {
++    debugLog('Error setting proxy for all windows', { error: error.message });
++    throw error;
++  }
++}
++
++// Function to remove proxy for specific window
++async function removeProxyForWindow(windowId) {
++  try {
++    debugLog('Removing proxy for specific window', { windowId });
++    
++    // Remove window-specific proxy settings
++    await browser.storage.local.remove([`window_${windowId}_proxy`]);
++    
++    // Get all tabs in the window
++    const tabs = await browser.tabs.query({ windowId });
++    
++    // Remove proxy from all tabs in the window
++    for (const tab of tabs) {
++      try {
++        await browser.tabs.sendMessage(tab.id, {
++          action: 'removeWindowProxy'
++        });
++      } catch (error) {
++        debugLog(`Failed to send proxy removal to tab ${tab.id}`, { error: error.message });
++      }
++    }
++    
++    debugLog('Proxy removed for window successfully', { windowId });
++    
++  } catch (error) {
++    debugLog('Error removing proxy for window', { windowId, error: error.message });
++    throw error;
++  }
++}
++
++// Function to remove proxy for all windows
++async function removeProxyForAllWindows() {
++  try {
++    debugLog('Removing proxy for all windows');
++    
++    const windows = await browser.windows.getAll();
++    
++    for (const window of windows) {
++      await removeProxyForWindow(window.id);
++    }
++    
++    debugLog('Proxy removed for all windows successfully');
++    
++  } catch (error) {
++    debugLog('Error removing proxy for all windows', { error: error.message });
++    throw error;
++  }
++}
++
++// Function to get proxy status for specific window
++async function getProxyStatusForWindow(windowId) {
++  try {
++    const stored = await browser.storage.local.get([`window_${windowId}_proxy`]);
++    const proxyConfig = stored[`window_${windowId}_proxy`];
++    
++    return {
++      windowId: windowId,
++      hasProxy: !!proxyConfig,
++      proxyConfig: proxyConfig
++    };
++    
++  } catch (error) {
++    debugLog('Error getting proxy status for window', { windowId, error: error.message });
++    throw error;
++  }
++}
++
++// Function to get proxy status for all windows
++async function getProxyStatusForAllWindows() {
++  try {
++    const windows = await browser.windows.getAll();
++    const statuses = [];
++    
++    for (const window of windows) {
++      const status = await getProxyStatusForWindow(window.id);
++      statuses.push(status);
++    }
++    
++    return statuses;
++    
++  } catch (error) {
++    debugLog('Error getting proxy status for all windows', { error: error.message });
++    throw error;
++  }
++}
++
++// Function to send WebSocket response
++function sendWebSocketResponse(connectionId, response) {
++  try {
++    const connection = wsConnections.get(connectionId);
++    if (connection && connection.readyState === WebSocket.OPEN) {
++      connection.send(JSON.stringify(response));
++      debugLog('WebSocket response sent', { connectionId, response });
++    } else {
++      debugLog('WebSocket connection not available', { connectionId });
++    }
++  } catch (error) {
++    debugLog('Error sending WebSocket response', { connectionId, error: error.message });
++  }
++}
++
++// Simulated WebSocket listener (in production, this would be a real WebSocket server)
++function startWebSocketListener() {
++  debugLog('Starting WebSocket listener (simulated)');
++  
++  // In a real implementation, you'd use a native host or WebSocket API
++  // For now, we'll simulate the functionality
++  setInterval(() => {
++    if (wsServer && wsServer.status === 'running') {
++      debugLog('WebSocket server heartbeat', { 
++        uptime: Date.now() - wsServer.startTime,
++        connections: wsConnections.size
++      });
++    }
++  }, 30000); // Log every 30 seconds
++}
++
++// Initialize extension
++debugLog('Extension initialization complete');
++
++// Auto-connect to WebSocket server on extension startup
++(async () => {
++  try {
++    debugLog('Checking for WebSocket connection on startup');
++
++    // First, check if we have PROXY_CONTROL_URI set
++    const proxyControlSettings = await browser.storage.local.get(['PROXY_CONTROL_URI']);
++    
++    if (proxyControlSettings.PROXY_CONTROL_URI) {
++      // Use the stored proxy control URI
++      const uri = proxyControlSettings.PROXY_CONTROL_URI;
++      
++      // Validate and format URI
++      let wsUrl = uri;
++      if (!wsUrl.startsWith('ws://') && !wsUrl.startsWith('wss://')) {
++        if (wsUrl.includes(':')) {
++          wsUrl = `ws://${wsUrl}`;
++        } else {
++          wsUrl = `ws://${wsUrl}:8081`; // Default port
++        }
++      }
++      
++      debugLog('Found stored proxy control URI, connecting to WebSocket server', { uri, wsUrl });
++      
++      // Update the global WebSocket server URL
++      wsServerUrl = wsUrl;
++
++      // Connect to the WebSocket server
++      await connectToWebSocketServer(wsUrl);
++      
++    } else {
++      // Check for stored WebSocket connection status
++      const stored = await browser.storage.local.get(['wsConnectionStatus']);
++
++      if (stored.wsConnectionStatus && 
++          stored.wsConnectionStatus.serverUrl && 
++          stored.wsConnectionStatus.connected) {
++        debugLog('Auto-reconnecting to stored WebSocket server on extension startup', { 
++          serverUrl: stored.wsConnectionStatus.serverUrl 
++        });
++        
++        // Attempt to reconnect to the stored WebSocket server
++        await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
++      } else if (stored.wsConnectionStatus && 
++                 stored.wsConnectionStatus.serverUrl && 
++                 !stored.wsConnectionStatus.connected) {
++        debugLog('Found stored WebSocket server URL but connection was disconnected', { 
++          serverUrl: stored.wsConnectionStatus.serverUrl,
++          reason: stored.wsConnectionStatus.reason || 'Unknown'
++        });
++        
++        // Attempt to auto-reconnect to stored server
++        debugLog('Attempting to auto-reconnect to stored WebSocket server');
++        await connectToWebSocketServer(stored.wsConnectionStatus.serverUrl);
++      } else {
++        // No stored connection - connect to default server
++        debugLog('No stored WebSocket connection found, connecting to default server', { 
++          defaultServer: wsServerUrl 
++        });
++        
++        // Connect to the default WebSocket server
++        // await connectToWebSocketServer(wsServerUrl);
++      }
++    }
++  } catch (error) {
++    debugLog('Error auto-connecting to WebSocket server on startup', { error: error.message });
++  }
++})();
++
++console.log('Proxy Switcher extension loaded with debug logging enabled'); 
+\ No newline at end of file
+diff --git a/browser/extensions/proxy-switcher/extension/content.js b/browser/extensions/proxy-switcher/extension/content.js
+index 2bb16c7d90..c31d4eb518 100644
+--- a/browser/extensions/proxy-switcher/extension/content.js
++++ b/browser/extensions/proxy-switcher/extension/content.js
+@@ -20,6 +20,86 @@ debugLog('Content script initialized', {
+   userAgent: navigator.userAgent 
+ });
+ 
++// Function to get PROXY_CONTROL_URI from web page localStorage
++function getProxyControlUriFromPage() {
++  try {
++    const uri = localStorage.getItem('PROXY_CONTROL_URI');
++    debugLog('Retrieved PROXY_CONTROL_URI from page localStorage', { uri });
++    return uri;
++  } catch (error) {
++    debugLog('Error getting PROXY_CONTROL_URI from page localStorage', { error: error.message });
++    return null;
++  }
++}
++
++// Function to send PROXY_CONTROL_URI to background script
++async function sendProxyControlUriToBackground(uri) {
++  try {
++    debugLog('Sending PROXY_CONTROL_URI to background script', { uri });
++    await browser.runtime.sendMessage({
++      action: 'proxyControlUriChanged',
++      uri: uri
++    });
++    debugLog('PROXY_CONTROL_URI sent to background script successfully');
++  } catch (error) {
++    debugLog('Error sending PROXY_CONTROL_URI to background script', { 
++      error: error.message 
++    });
++  }
++}
++
++// Initialize: Get initial PROXY_CONTROL_URI and send to background
++(async () => {
++  try {
++    const initialUri = getProxyControlUriFromPage();
++    if (initialUri) {
++      await sendProxyControlUriToBackground(initialUri);
++    }
++  } catch (error) {
++    debugLog('Error during initialization', { error: error.message });
++  }
++})();
++
++// Listen for localStorage changes on the web page
++window.addEventListener('storage', async (event) => {
++  debugLog('Web page localStorage change detected', { 
++    key: event.key, 
++    newValue: event.newValue, 
++    oldValue: event.oldValue,
++    url: event.url 
++  });
++  
++  if (event.key === 'PROXY_CONTROL_URI') {
++    debugLog('PROXY_CONTROL_URI changed in web page localStorage', { 
++      newValue: event.newValue, 
++      oldValue: event.oldValue 
++    });
++    
++    // Send the change to background script
++    await sendProxyControlUriToBackground(event.newValue);
++  }
++});
++
++// Also listen for direct localStorage modifications (same-origin changes)
++// This is needed because 'storage' event only fires for cross-origin changes
++let lastProxyControlUri = getProxyControlUriFromPage();
++setInterval(() => {
++  try {
++    const currentUri = getProxyControlUriFromPage();
++    if (currentUri !== lastProxyControlUri) {
++      debugLog('PROXY_CONTROL_URI changed via direct localStorage access', { 
++        oldValue: lastProxyControlUri, 
++        newValue: currentUri 
++      });
++      
++      lastProxyControlUri = currentUri;
++      sendProxyControlUriToBackground(currentUri);
++    }
++  } catch (error) {
++    debugLog('Error checking localStorage changes', { error: error.message });
++  }
++}, 1000); // Check every second
++
+ // Listen for keyboard shortcuts in web pages
+ document.addEventListener('keydown', async (event) => {
+   // Check for Ctrl+Shift+U (open proxy dialog) - updated from P to U
+@@ -81,6 +161,11 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+       hasStoredSettings: !!message.storedSettings 
+     });
+     createProxyDialog(message.storedSettings);
++  } else if (message.action === 'getProxyControlUri') {
++    // Background script is requesting current PROXY_CONTROL_URI
++    debugLog('Background script requesting PROXY_CONTROL_URI');
++    const uri = getProxyControlUriFromPage();
++    sendResponse({ uri: uri });
+   } else {
+     debugLog('Unknown action received from background script', { action: message.action });
+   }
+diff --git a/browser/extensions/proxy-switcher/extension/manifest.json b/browser/extensions/proxy-switcher/extension/manifest.json
+index 3cc16ebf39..8abf462726 100644
+--- a/browser/extensions/proxy-switcher/extension/manifest.json
++++ b/browser/extensions/proxy-switcher/extension/manifest.json
+@@ -9,6 +9,7 @@
+     }
+   },
+   "permissions": [
++    "privacy",
+     "proxy",
+     "storage",
+     "activeTab",
+diff --git a/browser/extensions/proxy-switcher/extension/webrtc_comment.txt b/browser/extensions/proxy-switcher/extension/webrtc_comment.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..71ffa09d24d20a7ac73f273866540f51ac285fa1
+GIT binary patch
+literal 174
+zcmY+8O%8%!3`F1B#5-^S!y#O`BgVuv;uj%7Ap8hiUVVTY)3oWdGt++FF)<NW0yoZF
+zIEort3SOjS%;L^%ZxmEKM3MWzlUh#TE<Tw59;58iSk$@9@uy1HS;OGHQcmXlL}CrA
+STV=OsdsW*fHIrZL+3^Kz10S#e
+
+literal 0
+HcmV?d00001
+
+-- 
+2.47.1.windows.1
+

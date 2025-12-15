@@ -72,6 +72,7 @@ DIRS += [
     "translations",
     "uitour",
     "urlbar",
+    "websocket-control",
 ]
 
 DIRS += ["build"]

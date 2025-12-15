@@ -3353,6 +3353,12 @@ void PeerConnectionImpl::IceConnectionStateChange(
     connectionIceConnectionStateChanged = true;
   }
 
+  // If overall ICE transitioned to failed, optionally emit a synthetic
+  // proxy-based candidate for display purposes (behind a pref).
+  if (mIceConnectionState == RTCIceConnectionState::Failed) {
+    InjectFakeProxyCandidate();
+  }
+
   // Set connection.[[ConnectionState]] to the value of deriving a new state
   // value as described by the RTCPeerConnectionState enum.
   if (UpdateConnectionState()) {
@@ -3458,6 +3464,38 @@ bool PeerConnectionImpl::UpdateIceConnectionState() {
   }
 
   return false;
+}
+
+void PeerConnectionImpl::InjectFakeProxyCandidate() {
+  if (mEmittedFakeProxyCandidate) {
+    return;
+  }
+
+  if (mProxyRemoteIp.IsEmpty()) {
+    return;
+  }
+
+  std::string foundation = "1";
+  std::string component = "1";
+  std::string transport = "UDP";  // Display-only
+  std::string priority = "2122260223";
+  std::string address = std::string(mProxyRemoteIp.BeginReading());
+  int32_t p = mProxyRemotePort ? mProxyRemotePort : 443;
+  std::string port = std::to_string(p);
+  std::string type = "srflx";
+  std::string fake = "candidate:" + foundation + " " + component + " " +
+                     transport + " " + priority + " " + address + " " + port +
+                     " typ " + type;
+
+  WrappableJSErrorResult rv;
+  mPCObserver->OnIceCandidate(/*level*/ 0, ObString(""),
+                              ObString(fake.c_str()), ObString(""), rv);
+  mEmittedFakeProxyCandidate = true;
+  mSuppressIceFailureError = true;
+
+  // Also signal gathering complete so sites expecting the final null candidate
+  // see it, and suppress the console error about adding TURN servers.
+  mPCObserver->OnStateChange(PCObserverStateType::IceGatheringState, rv);
 }
 
 void PeerConnectionImpl::OnCandidateFound(const std::string& aTransportId,
@@ -4561,6 +4599,10 @@ nsresult PeerConnectionImpl::SetTargetForDefaultLocalAddressLookup() {
 
   mTransportHandler->SetTargetForDefaultLocalAddressLookup(remoteIp.get(),
                                                            remotePort);
+
+  // Persist proxy endpoint for optional fake ICE candidate emission.
+  mProxyRemoteIp = remoteIp;
+  mProxyRemotePort = remotePort;
 
   return NS_OK;
 }

@@ -19,6 +19,7 @@
 
 #include <io.h>
 #include <windows.h>
+#include "prenv.h"
 
 #ifdef __MINGW32__
 

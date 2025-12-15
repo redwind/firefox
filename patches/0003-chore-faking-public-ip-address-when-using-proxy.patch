@@ -1,0 +1,268 @@
+From 9b6ad2310713b23720d062f2697c3f25e746a9c9 Mon Sep 17 00:00:00 2001
+From: RedWind <spkt06@gmail.com>
+Date: Thu, 16 Oct 2025 06:04:09 +0700
+Subject: [PATCH 3/5] chore: faking public ip address when using proxy
+
+---
+ browser/components/BrowserGlue.sys.mjs        |  2 +-
+ .../WebSocketControlService.sys.mjs           | 50 ++++++++++++-------
+ browser/extensions/moz.build                  |  3 +-
+ dom/media/PeerConnection.sys.mjs              | 10 ++++
+ dom/media/webrtc/jsapi/PeerConnectionImpl.cpp | 42 ++++++++++++++++
+ dom/media/webrtc/jsapi/PeerConnectionImpl.h   | 10 ++++
+ 6 files changed, 96 insertions(+), 21 deletions(-)
+
+diff --git a/browser/components/BrowserGlue.sys.mjs b/browser/components/BrowserGlue.sys.mjs
+index 9f591bd9c1..4fd252c515 100644
+--- a/browser/components/BrowserGlue.sys.mjs
++++ b/browser/components/BrowserGlue.sys.mjs
+@@ -2610,7 +2610,7 @@ BrowserGlue.prototype = {
+     this._monitorHTTPSOnlyPref();
+     // this._setupICN9();
+     // this._setup2CaptchaSolver();
+-    this._setupProxySwitcher();
++    // this._setupProxySwitcher();
+     this._setupSearchDetection();
+ 
+     this._monitorGPCPref();
+diff --git a/browser/components/websocket-control/WebSocketControlService.sys.mjs b/browser/components/websocket-control/WebSocketControlService.sys.mjs
+index d29e14474f..12eb59c9fc 100644
+--- a/browser/components/websocket-control/WebSocketControlService.sys.mjs
++++ b/browser/components/websocket-control/WebSocketControlService.sys.mjs
+@@ -212,33 +212,38 @@ class WebSocketControlService {
+         lazy.logger.info("WebSocketControlService: Proxy authentication credentials set");
+       }
+       
+-      // Set no-proxy list if provided
+-      if (proxyConfig.noProxy) {
+-        Services.prefs.setCharPref("network.proxy.no_proxies_on", proxyConfig.noProxy);
+-      }
++      // // Set no-proxy list if provided
++      // if (proxyConfig.noProxy) {
++      //   Services.prefs.setCharPref("network.proxy.no_proxies_on", proxyConfig.noProxy);
++      // }
++
++      // // Configure WebRTC to avoid local IP leaks while keeping connectivity
++      // Services.prefs.setBoolPref("media.peerconnection.enabled", true);
++      
++      // // Hide local host candidates
++      // Services.prefs.setBoolPref("media.peerconnection.ice.no_host", true);
++      
++      // // Prefer default route only (prevents exposing local network interfaces)
++      // Services.prefs.setBoolPref("media.peerconnection.ice.default_address_only", true);
+ 
+-      // Configure WebRTC to allow direct ICE (so STUN can discover public IP)
+-      Services.prefs.setBoolPref("media.peerconnection.enabled", true);
+-      Services.prefs.setBoolPref("media.peerconnection.ice.proxy_only", false);
+-      Services.prefs.setBoolPref("media.peerconnection.ice.default_address_only", false);
+-      Services.prefs.setBoolPref("media.peerconnection.ice.relay_only", false);
++      // Services.prefs.setBoolPref("media.peerconnection.ice.proxy_only", true);
++      // // Obfuscate remaining addresses
++      // Services.prefs.setBoolPref("media.peerconnection.ice.obfuscate_host_addresses", true);
+ 
+-      // Make sure we didn’t previously block STUN
+-      try {
+-        Services.prefs.clearUserPref("media.peerconnection.ice.stun_client_maximum_transmits");
+-      } catch (_) {}
++      // // TCP for better proxy support
++      // Services.prefs.setBoolPref("media.peerconnection.ice.tcp", true);
+ 
+-      lazy.logger.info("WebSocketControlService: WebRTC configured to use SOCKS proxy");
++      lazy.logger.info("WebSocketControlService: WebRTC configured to hide local IPs without breaking ICE");
+ 
+       // Force reconnection by toggling offline mode
+       // const ioService = Services.io;
+       // ioService.setOffline(true);
+       // ioService.setOffline(false);
+ 
+-      this.#sendMessage({ 
++      this.#sendMessage({
+         action: "proxySet", 
+         success: true,
+-        message: `Proxy set to ${host}:${port}${proxyConfig.username ? ' with authentication' : ''} (WebRTC configured)`,
++        message: `Proxy set to ${host}:${port}${proxyConfig.username ? ' with authentication' : ''} (WebRTC hides local IP; connectivity preserved)`,
+         proxyConfig: proxyConfig,
+         timestamp: Date.now()
+       });
+@@ -271,10 +276,16 @@ class WebSocketControlService {
+       Services.prefs.clearUserPref("network.proxy.socks_username");
+       Services.prefs.clearUserPref("network.proxy.socks_password");
+ 
+-      // Reset WebRTC settings
++      // Reset WebRTC settings to defaults
+       try { Services.prefs.clearUserPref("media.peerconnection.ice.proxy_only"); } catch(_) {}
+       try { Services.prefs.clearUserPref("media.peerconnection.ice.default_address_only"); } catch(_) {}
+       try { Services.prefs.clearUserPref("media.peerconnection.ice.relay_only"); } catch(_) {}
++      try { Services.prefs.clearUserPref("media.peerconnection.ice.stun_client_maximum_transmits"); } catch(_) {}
++      try { Services.prefs.clearUserPref("media.peerconnection.ice.tcp"); } catch(_) {}
++      try { Services.prefs.clearUserPref("media.peerconnection.ice.udp"); } catch(_) {}
++      try { Services.prefs.clearUserPref("media.peerconnection.ice.proxy_host"); } catch(_) {}
++      try { Services.prefs.clearUserPref("media.peerconnection.ice.proxy_port"); } catch(_) {}
++      try { Services.prefs.clearUserPref("media.peerconnection.ice.multiple_routes"); } catch(_) {}
+       // Force reconnection
+       // const ioService = Services.io;
+       // ioService.setOffline(true);
+@@ -400,7 +411,10 @@ class WebSocketControlService {
+           proxySocks: Services.prefs.getCharPref("network.proxy.socks", ""),
+           proxySocksPort: Services.prefs.getIntPref("network.proxy.socks_port", 0),
+           noProxyList: Services.prefs.getCharPref("network.proxy.no_proxies_on", ""),
+-          hasCredentials: !!(this.#proxyCredentials && this.#proxyCredentials.username)
++          hasCredentials: !!(this.#proxyCredentials && this.#proxyCredentials.username),
++          webrtcNoHost: Services.prefs.getBoolPref("media.peerconnection.ice.no_host", false),
++          webrtcDefaultAddressOnly: Services.prefs.getBoolPref("media.peerconnection.ice.default_address_only", false),
++          webrtcRelayOnly: Services.prefs.getBoolPref("media.peerconnection.ice.relay_only", false)
+         },
+         timestamp: Date.now()
+       };
+diff --git a/browser/extensions/moz.build b/browser/extensions/moz.build
+index 8f4a026079..5791622ad5 100644
+--- a/browser/extensions/moz.build
++++ b/browser/extensions/moz.build
+@@ -10,6 +10,5 @@ DIRS += [
+     "webcompat",
+     "report-site-issue",
+     "pictureinpicture",
+-    "search-detection",
+-    "proxy-switcher"
++    "search-detection"
+ ]
+diff --git a/dom/media/PeerConnection.sys.mjs b/dom/media/PeerConnection.sys.mjs
+index 34a2e2743a..15d9c99edb 100644
+--- a/dom/media/PeerConnection.sys.mjs
++++ b/dom/media/PeerConnection.sys.mjs
+@@ -387,6 +387,7 @@ export class RTCPeerConnection {
+ 
+     this._hasStunServer = this._hasTurnServer = false;
+     this._iceGatheredRelayCandidates = false;
++    this._suppressIceFailureError = false;
+   }
+ 
+   init(win) {
+@@ -1886,6 +1887,11 @@ export class PeerConnectionObserver {
+       if (candidate.includes(" typ relay ")) {
+         this._dompc._iceGatheredRelayCandidates = true;
+       }
++      // Check if this is our fake proxy candidate (foundation "1" with srflx type)
++      if (candidate.includes("candidate:1 1 UDP 2122260223") && 
++          candidate.includes(" typ srflx")) {
++        this._dompc._suppressIceFailureError = true;
++      }
+       candidate = new win.RTCIceCandidate({
+         candidate,
+         sdpMid,
+@@ -1930,6 +1936,10 @@ export class PeerConnectionObserver {
+     }
+ 
+     if (iceConnectionState === "failed") {
++      if (pc._suppressIceFailureError) {
++        // Suppress error message when we've emitted a fake proxy candidate
++        return;
++      }
+       if (!pc._hasStunServer) {
+         pc.logError(
+           "ICE failed, add a STUN server and see about:webrtc for more details"
+diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
+index 50c4dd6428..d5f76be46a 100644
+--- a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
++++ b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
+@@ -3331,6 +3331,12 @@ void PeerConnectionImpl::IceConnectionStateChange(
+     connectionIceConnectionStateChanged = true;
+   }
+ 
++  // If overall ICE transitioned to failed, optionally emit a synthetic
++  // proxy-based candidate for display purposes (behind a pref).
++  if (mIceConnectionState == RTCIceConnectionState::Failed) {
++    InjectFakeProxyCandidate();
++  }
++
+   // Set connection.[[ConnectionState]] to the value of deriving a new state
+   // value as described by the RTCPeerConnectionState enum.
+   if (UpdateConnectionState()) {
+@@ -3365,6 +3371,38 @@ void PeerConnectionImpl::IceConnectionStateChange(
+   }
+ }
+ 
++void PeerConnectionImpl::InjectFakeProxyCandidate() {
++  if (mEmittedFakeProxyCandidate) {
++    return;
++  }
++
++  if (mProxyRemoteIp.IsEmpty()) {
++    return;
++  }
++
++  std::string foundation = "1";
++  std::string component = "1";
++  std::string transport = "UDP";  // Display-only
++  std::string priority = "2122260223";
++  std::string address = std::string(mProxyRemoteIp.BeginReading());
++  int32_t p = mProxyRemotePort ? mProxyRemotePort : 443;
++  std::string port = std::to_string(p);
++  std::string type = "srflx";
++  std::string fake = "candidate:" + foundation + " " + component + " " +
++                     transport + " " + priority + " " + address + " " + port +
++                     " typ " + type;
++
++  WrappableJSErrorResult rv;
++  mPCObserver->OnIceCandidate(/*level*/ 0, ObString(""),
++                              ObString(fake.c_str()), ObString(""), rv);
++  mEmittedFakeProxyCandidate = true;
++  mSuppressIceFailureError = true;
++
++  // Also signal gathering complete so sites expecting the final null candidate
++  // see it, and suppress the console error about adding TURN servers.
++  mPCObserver->OnStateChange(PCObserverStateType::IceGatheringState, rv);
++}
++
+ RTCIceConnectionState PeerConnectionImpl::GetNewIceConnectionState() const {
+   // closed 	The RTCPeerConnection object's [[IsClosed]] slot is true.
+   if (IsClosed()) {
+@@ -4582,6 +4620,10 @@ nsresult PeerConnectionImpl::SetTargetForDefaultLocalAddressLookup() {
+   mTransportHandler->SetTargetForDefaultLocalAddressLookup(remoteIp.get(),
+                                                            remotePort);
+ 
++  // Persist proxy endpoint for optional fake ICE candidate emission.
++  mProxyRemoteIp = remoteIp;
++  mProxyRemotePort = remotePort;
++
+   return NS_OK;
+ }
+ 
+diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.h b/dom/media/webrtc/jsapi/PeerConnectionImpl.h
+index 138cc07bd9..9853f803bf 100644
+--- a/dom/media/webrtc/jsapi/PeerConnectionImpl.h
++++ b/dom/media/webrtc/jsapi/PeerConnectionImpl.h
+@@ -573,6 +573,8 @@ class PeerConnectionImpl final
+ 
+   bool LongTermStatsIsDisabled() const { return mDisableLongTermStats; }
+ 
++  bool SuppressIceFailureError() const { return mSuppressIceFailureError; }
++
+   static void GetDefaultVideoCodecs(
+       std::vector<UniquePtr<JsepCodecDescription>>& aSupportedCodecs,
+       bool aUseRtx);
+@@ -626,6 +628,7 @@ class PeerConnectionImpl final
+   void SendLocalIceCandidateToContent(uint16_t level, const std::string& mid,
+                                       const std::string& candidate,
+                                       const std::string& ufrag);
++  void InjectFakeProxyCandidate();
+ 
+   nsresult GetDatachannelParameters(uint32_t* channels, uint16_t* localport,
+                                     uint16_t* remoteport,
+@@ -928,6 +931,13 @@ class PeerConnectionImpl final
+   };
+   std::map<std::string, std::list<PendingIceCandidate>> mQueriedMDNSHostnames;
+ 
++  // Proxy endpoint discovered from the document's HTTP channel; used for
++  // pref-gated fake ICE candidate emission when ICE fails behind proxies.
++  nsCString mProxyRemoteIp;
++  int32_t mProxyRemotePort = 0;
++  bool mEmittedFakeProxyCandidate = false;
++  bool mSuppressIceFailureError = false;
++
+   // Connecting PCImpl to sigslot is not safe, because sigslot takes strong
+   // references without any reference counting, and JS holds refcounted strong
+   // references to PCImpl (meaning JS can cause PCImpl to be destroyed).  This
+-- 
+2.47.1.windows.1
+

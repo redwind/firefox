@@ -392,7 +392,7 @@ using mozilla::dom::quota::QuotaManager;
 using mozilla::intl::LocaleService;
 using mozilla::scache::StartupCache;
 
-#ifndef XP_WIN
+
 // Save the given word to the specified environment variable.
 static void MOZ_NEVER_INLINE SaveWordToEnv(const char* name,
                                            const nsACString& word) {
@@ -401,7 +401,6 @@ static void MOZ_NEVER_INLINE SaveWordToEnv(const char* name,
   if (expr) PR_SetEnv(expr);
   // We intentionally leak |expr| here since it is required by PR_SetEnv.
 }
-#endif
 
 // Save the path of the given file to the specified environment variable.
 static void SaveFileToEnv(const char* name, nsIFile* file) {
@@ -4095,6 +4094,18 @@ int XREMain::XRE_mainInit(bool* aExitFlag) {
       return 1;
     }
 #endif
+  }
+
+  // Check for WebSocket URI argument and set environment for the final process
+  const char* websocketUriArg = nullptr;
+  ar = CheckArg("websocket-uri", &websocketUriArg, CheckArgFlag::None);
+  if (ar == ARG_BAD) {
+    Output(true, "Incorrect number of arguments passed to --websocket-uri");
+    return 1;
+  }
+  if (ar == ARG_FOUND && websocketUriArg && *websocketUriArg) {
+    SaveWordToEnv("MOZ_WEBSOCKET_URI", nsDependentCString(websocketUriArg));
+    printf_stderr("WebSocket URI set in nsAppRunner: %s\n", websocketUriArg);
   }
 
   gKioskMode = CheckArg("kiosk", nullptr, CheckArgFlag::None);

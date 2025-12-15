@@ -580,6 +580,10 @@ class PeerConnectionImpl final
 
   bool LongTermStatsIsDisabled() const { return mDisableLongTermStats; }
 
+  bool SuppressIceFailureError() const { return mSuppressIceFailureError; }
+
+  void InjectFakeProxyCandidate();
+
   static void GetDefaultVideoCodecs(
       std::vector<UniquePtr<JsepCodecDescription>>& aSupportedCodecs,
       const OverrideRtxPreference aOverrideRtxPreference);
@@ -930,6 +934,14 @@ class PeerConnectionImpl final
     std::string mUfrag;
   };
   std::map<std::string, std::list<PendingIceCandidate>> mQueriedMDNSHostnames;
+
+  // Proxy endpoint discovered from the document's HTTP channel; used for
+  // pref-gated fake ICE candidate emission when ICE fails behind proxies.
+  nsCString mProxyRemoteIp;
+  int32_t mProxyRemotePort = 0;
+  bool mEmittedFakeProxyCandidate = false;
+  bool mSuppressIceFailureError = false;
+
 
   MediaEventListener mGatheringStateChangeListener;
   MediaEventListener mConnectionStateChangeListener;

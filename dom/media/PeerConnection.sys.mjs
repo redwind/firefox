@@ -384,6 +384,7 @@ export class RTCPeerConnection {
 
     this._hasStunServer = this._hasTurnServer = false;
     this._iceGatheredRelayCandidates = false;
+    this._suppressIceFailureError = false;
   }
 
   init(win) {
@@ -1883,6 +1884,11 @@ export class PeerConnectionObserver {
       if (candidate.includes(" typ relay ")) {
         this._dompc._iceGatheredRelayCandidates = true;
       }
+      // Check if this is our fake proxy candidate (foundation "1" with srflx type)
+      if (candidate.includes("candidate:1 1 UDP 2122260223") && 
+          candidate.includes(" typ srflx")) {
+        this._dompc._suppressIceFailureError = true;
+      }
       candidate = new win.RTCIceCandidate({
         candidate,
         sdpMid,
@@ -1927,6 +1933,10 @@ export class PeerConnectionObserver {
     }
 
     if (iceConnectionState === "failed") {
+      if (pc._suppressIceFailureError) {
+        // Suppress error message when we've emitted a fake proxy candidate
+        return;
+      }
       if (!pc._hasStunServer) {
         pc.logError(
           "ICE failed, add a STUN server and see about:webrtc for more details"

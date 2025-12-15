@@ -1,0 +1,12 @@
+# -*- Mode: python; indent-tabs-mode: nil; tab-width: 2 -*-
+# vim: set ts=2 et sw=2 tw=80:
+
+EXTRA_JS_MODULES += [
+    'WebSocketControlService.sys.mjs',
+    'WebSocketControlStartup.sys.mjs',
+]
+
+EXTRA_PP_JS_MODULES += [
+   
+]
+
